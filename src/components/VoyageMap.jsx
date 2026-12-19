@@ -13,6 +13,7 @@ import {
   useMap,
 } from 'react-leaflet';
 import {
+  ALL_UNDERWATER_HAZARDS,
   ALTERNATIVE_SAFE_ROUTE,
   CORAL_REEFS,
   DATA_DISCLAIMER,
@@ -32,6 +33,7 @@ import {
   calculateBearing,
   calculateDistance,
   evaluateRisk,
+  evaluateUnderwaterHazards,
   normalizeScenario,
 } from '../utils/riskEngine.js';
 
@@ -149,6 +151,10 @@ function buildUpdatePayload({
   speedKnots,
   scenario,
   risk,
+  hazardEvaluation,
+  distanceTravelledKm,
+  routeProgress,
+  isPaused,
 }) {
   const lat = Number(position[0].toFixed(6));
   const lng = Number(position[1].toFixed(6));
@@ -170,10 +176,47 @@ function buildUpdatePayload({
     distanceToRestrictedZoneNm: Number.isFinite(risk.distanceToZoneNm)
       ? Number(risk.distanceToZoneNm.toFixed(2))
       : null,
-    isMoving: scenario !== 'SOS',
+    nearestHazard: hazardEvaluation?.nearestHazard || null,
+    hazardWarnings: hazardEvaluation?.warnings || [],
+    distanceTravelledKm: Number((distanceTravelledKm || 0).toFixed(2)),
+    routeProgress: Number((routeProgress || 0).toFixed(3)),
+    isMoving: !isPaused && scenario !== 'SOS',
+    isPaused: Boolean(isPaused),
     timestamp: new Date().toISOString(),
     isIllustrative: true,
   };
+}
+
+/**
+ * Creates a crisp pin icon for origin/destination voyage markers.
+ */
+function createEndpointIcon(kind) {
+  const isOrigin = kind === 'origin';
+  const bg = isOrigin ? '#0284c7' : '#0f766e';
+  const label = isOrigin ? 'A' : 'B';
+
+  return L.divIcon({
+    className: 'vm-custom-icon',
+    html: `
+      <div style="
+        width: 26px;
+        height: 26px;
+        border-radius: 50%;
+        background: ${bg};
+        color: #ffffff;
+        border: 2.5px solid #ffffff;
+        font-size: 12px;
+        font-weight: 800;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 3px 8px rgba(15,23,42,0.35);
+      ">${label}</div>
+    `,
+    iconSize: [26, 26],
+    iconAnchor: [13, 13],
+    popupAnchor: [0, -13],
+  });
 }
 
 /**
@@ -250,6 +293,19 @@ function createVesselIcon(heading, accentColor, isPulsing, isSos) {
 function MapViewController({ scenario, recenterTarget }) {
   const map = useMap();
   const prevScenarioRef = useRef(scenario);
+
+  // Ensure Leaflet calculates container size accurately inside responsive grids.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      map.invalidateSize();
+    }, 120);
+    const handleResize = () => map.invalidateSize();
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [map]);
 
   useEffect(() => {
     if (prevScenarioRef.current === scenario) return;
@@ -911,10 +967,24 @@ const COMPONENT_STYLES = `
  * @param {'NORMAL'|'RESTRICTED_ZONE'|'HIGH_WAVE'|'SOS'} [props.scenario='NORMAL']
  * @param {(data: object) => void} [props.onPositionUpdate]
  */
-export function VoyageMap({ scenario = 'NORMAL', onPositionUpdate }) {
+export function VoyageMap({
+  scenario = 'NORMAL',
+  onPositionUpdate,
+  activeVoyage = null,
+  routeOverride = null,
+  suggestedAlternative = null,
+  isPaused = false,
+  highlightRestrictedZone = false,
+}) {
   const activeScenario = normalizeScenario(scenario);
   const scenarioMeta = SCENARIO_META[activeScenario];
-  const activeRoute = SCENARIO_ROUTES[activeScenario] ?? SCENARIO_ROUTES.NORMAL;
+  const fallbackRoute = SCENARIO_ROUTES[activeScenario] ?? SCENARIO_ROUTES.NORMAL;
+  const activeRoute =
+    Array.isArray(routeOverride) && routeOverride.length >= 1
+      ? routeOverride
+      : fallbackRoute;
+  const displayVesselName = activeVoyage?.vesselName || SIMULATED_VESSEL.name;
+  const voyageKey = activeVoyage?.id || 'demo';
 
   const routeMetrics = useMemo(
     () => buildRouteMetrics(activeRoute),
@@ -927,42 +997,77 @@ export function VoyageMap({ scenario = 'NORMAL', onPositionUpdate }) {
     onPositionUpdateRef.current = onPositionUpdate;
   }, [onPositionUpdate]);
 
+  const progressRef = useRef(0);
+  const distanceRef = useRef(0);
+  const lastPosRef = useRef(null);
+  const routeKeyRef = useRef(`${voyageKey}|${activeScenario}|${JSON.stringify(activeRoute)}`);
+  const isPausedRef = useRef(isPaused);
+
+  useEffect(() => {
+    isPausedRef.current = isPaused;
+  }, [isPaused]);
+
   const [animationState, setAnimationState] = useState(() => {
     const initial = sampleRoute(routeMetrics, 0);
     return {
       scenario: activeScenario,
+      routeKey: `${voyageKey}|${activeScenario}|${JSON.stringify(activeRoute)}`,
       progress: 0,
       position: initial.position,
       heading: initial.heading,
       traversed: initial.traversed,
-      speedKnots: computeSimulatedSpeed(activeScenario, 0),
+      speedKnots: isPaused ? 0 : computeSimulatedSpeed(activeScenario, 0),
     };
   });
 
   const [recenterTarget, setRecenterTarget] = useState(null);
   const [legendOpen, setLegendOpen] = useState(true);
 
-  // Animate vessel movement along the active scenario route.
+  const currentRouteKey = `${voyageKey}|${activeScenario}|${JSON.stringify(activeRoute)}`;
+
+  // Animate vessel movement along the active scenario / voyage route.
   useEffect(() => {
     const isSos = activeScenario === 'SOS';
     const durationMs = LOOP_DURATION_MS[activeScenario] ?? LOOP_DURATION_MS.NORMAL;
     const step =
       !isSos && durationMs > 0 ? ANIMATION_INTERVAL_MS / durationMs : 0;
 
-    let currentProgress = 0;
+    if (routeKeyRef.current !== currentRouteKey) {
+      routeKeyRef.current = currentRouteKey;
+      progressRef.current = 0;
+      lastPosRef.current = null;
+      if (activeRoute === fallbackRoute && !activeVoyage) {
+        distanceRef.current = 0;
+      }
+    }
 
-    const emitFrame = (prog) => {
+    const emitFrame = (prog, pausedNow) => {
       const sample = sampleRoute(routeMetrics, prog);
-      const speedKnots = computeSimulatedSpeed(activeScenario, prog);
+      const speedKnots =
+        pausedNow || isSos ? 0 : computeSimulatedSpeed(activeScenario, prog);
       const risk = evaluateRisk(
         sample.position,
         activeScenario,
         RESTRICTED_ZONE.coordinates,
         RISK_THRESHOLDS,
       );
+      const hazardEvaluation = evaluateUnderwaterHazards(
+        sample.position,
+        ALL_UNDERWATER_HAZARDS,
+        RISK_THRESHOLDS.hazardWarningKm,
+      );
+
+      if (lastPosRef.current && !pausedNow) {
+        const delta = calculateDistance(lastPosRef.current, sample.position, 'km');
+        if (Number.isFinite(delta) && delta < 5) {
+          distanceRef.current += delta;
+        }
+      }
+      lastPosRef.current = sample.position;
 
       setAnimationState({
         scenario: activeScenario,
+        routeKey: currentRouteKey,
         progress: prog,
         position: sample.position,
         heading: sample.heading,
@@ -978,49 +1083,59 @@ export function VoyageMap({ scenario = 'NORMAL', onPositionUpdate }) {
             speedKnots,
             scenario: activeScenario,
             risk,
+            hazardEvaluation,
+            distanceTravelledKm: distanceRef.current,
+            routeProgress: prog,
+            isPaused: pausedNow,
           }),
         );
       }
     };
 
-    // Immediate emit on scenario change via zero-delay timer to keep effect clean.
     const initTimer = window.setTimeout(() => {
-      emitFrame(0);
+      emitFrame(progressRef.current, isPausedRef.current);
     }, 0);
 
-    // SOS halts simulated vessel movement.
-    if (isSos || step <= 0) {
+    // SOS halts simulated vessel movement; pause stops progression cleanly without resetting.
+    if (isSos || step <= 0 || isPaused) {
       return () => {
         window.clearTimeout(initTimer);
       };
     }
 
     const intervalId = window.setInterval(() => {
-      currentProgress = (currentProgress + step) % 1;
-      emitFrame(currentProgress);
+      if (isPausedRef.current) return;
+      progressRef.current = (progressRef.current + step) % 1;
+      emitFrame(progressRef.current, false);
     }, ANIMATION_INTERVAL_MS);
 
     return () => {
       window.clearTimeout(initTimer);
       window.clearInterval(intervalId);
     };
-  }, [activeScenario, routeMetrics]);
+  }, [activeScenario, routeMetrics, currentRouteKey, isPaused, activeVoyage, activeRoute, fallbackRoute]);
 
-  // Ensure displayed position immediately matches activeScenario during switch frame.
+  // Reset distance counter when a brand-new voyage starts.
+  useEffect(() => {
+    distanceRef.current = 0;
+  }, [voyageKey]);
+
+  // Ensure displayed position immediately matches active route on switch frame.
   const currentSnapshot = useMemo(() => {
-    if (animationState.scenario === activeScenario) {
+    if (animationState.routeKey === currentRouteKey) {
       return animationState;
     }
     const sample = sampleRoute(routeMetrics, 0);
     return {
       scenario: activeScenario,
+      routeKey: currentRouteKey,
       progress: 0,
       position: sample.position,
       heading: sample.heading,
       traversed: sample.traversed,
-      speedKnots: computeSimulatedSpeed(activeScenario, 0),
+      speedKnots: isPaused ? 0 : computeSimulatedSpeed(activeScenario, 0),
     };
-  }, [animationState, activeScenario, routeMetrics]);
+  }, [animationState, activeScenario, currentRouteKey, routeMetrics, isPaused]);
 
   const risk = useMemo(
     () =>
@@ -1033,9 +1148,27 @@ export function VoyageMap({ scenario = 'NORMAL', onPositionUpdate }) {
     [currentSnapshot.position, activeScenario],
   );
 
-  // Memoized hazard marker icons.
+  const hazardEvaluation = useMemo(
+    () =>
+      evaluateUnderwaterHazards(
+        currentSnapshot.position,
+        ALL_UNDERWATER_HAZARDS,
+        RISK_THRESHOLDS.hazardWarningKm,
+      ),
+    [currentSnapshot.position],
+  );
+
+  // Memoized marker icons.
   const rockIcon = useMemo(() => createRockIcon(), []);
   const reefIcon = useMemo(() => createReefIcon(), []);
+  const originIcon = useMemo(() => createEndpointIcon('origin'), []);
+  const destinationIcon = useMemo(() => createEndpointIcon('destination'), []);
+
+  const originPoint = activeVoyage?.originCoordinates || (activeRoute.length > 0 ? activeRoute[0] : null);
+  const destinationPoint =
+    activeVoyage?.destinationCoordinates ||
+    (activeRoute.length > 1 ? activeRoute[activeRoute.length - 1] : null);
+  const zoneHighlighted = highlightRestrictedZone || risk.isInsideZone || risk.isNearZone;
 
   // Quantize heading to 5-degree steps to minimize vessel divIcon churn.
   const vesselIconHeading = Math.round(currentSnapshot.heading / 5) * 5;
@@ -1105,11 +1238,12 @@ export function VoyageMap({ scenario = 'NORMAL', onPositionUpdate }) {
       <header className="vm-header">
         <div className="vm-title-block">
           <div className="vm-title-row">
-            <h2 className="vm-title">Voyage Monitor &amp; Hazard Map</h2>
+            <h2 className="vm-title">Live Voyage Map</h2>
           </div>
           <p className="vm-subtitle">
-            {SIMULATED_VESSEL.name} · Call Sign {SIMULATED_VESSEL.callSign} ·
-            OpenStreetMap / React Leaflet
+            {displayVesselName}
+            {activeVoyage?.fisherName ? ` · Operator: ${activeVoyage.fisherName}` : ` · Call Sign ${SIMULATED_VESSEL.callSign}`}
+            {' · '}OpenStreetMap / React Leaflet (Simulated)
           </p>
         </div>
 
@@ -1260,11 +1394,11 @@ export function VoyageMap({ scenario = 'NORMAL', onPositionUpdate }) {
           <Polygon
             positions={RESTRICTED_ZONE.coordinates}
             pathOptions={{
-              color: '#dc2626',
-              weight: 2.5,
-              dashArray: '6, 5',
+              color: zoneHighlighted ? '#991b1b' : '#dc2626',
+              weight: zoneHighlighted ? 3.5 : 2.5,
+              dashArray: zoneHighlighted ? undefined : '6, 5',
               fillColor: '#ef4444',
-              fillOpacity: risk.isInsideZone ? 0.34 : 0.2,
+              fillOpacity: risk.isInsideZone ? 0.38 : zoneHighlighted ? 0.28 : 0.18,
             }}
           >
             <Tooltip sticky direction="top">
@@ -1286,8 +1420,8 @@ export function VoyageMap({ scenario = 'NORMAL', onPositionUpdate }) {
             positions={ALTERNATIVE_SAFE_ROUTE.coordinates}
             pathOptions={{
               color: '#16a34a',
-              weight: 4,
-              opacity: 0.92,
+              weight: 3.5,
+              opacity: 0.78,
               dashArray: '10, 8',
             }}
           >
@@ -1302,6 +1436,82 @@ export function VoyageMap({ scenario = 'NORMAL', onPositionUpdate }) {
               </div>
             </Popup>
           </Polyline>
+
+          {/* Recommended Alternative Detour Highlight (when conflict detected) */}
+          {Array.isArray(suggestedAlternative) && suggestedAlternative.length > 1 && (
+            <Polyline
+              positions={suggestedAlternative}
+              pathOptions={{
+                color: '#059669',
+                weight: 5.5,
+                opacity: 0.96,
+                dashArray: '12, 7',
+              }}
+            >
+              <Tooltip sticky direction="top">
+                Suggested Alternative Route (Awaiting Confirmation)
+              </Tooltip>
+              <Popup>
+                <div className="vm-popup">
+                  <strong>Suggested Alternative Detour</strong>
+                  <span>Accept in the recommendation banner to switch route.</span>
+                  <div className="vm-popup-note">{DATA_DISCLAIMER}</div>
+                </div>
+              </Popup>
+            </Polyline>
+          )}
+
+          {/* Origin Marker */}
+          {originPoint && (
+            <Marker position={originPoint} icon={originIcon}>
+              <Tooltip direction="top" offset={[0, -12]}>
+                Origin: {activeVoyage?.originName || 'Planned Start (Simulated)'}
+              </Tooltip>
+              <Popup>
+                <div className="vm-popup">
+                  <strong>Starting Location</strong>
+                  <div>{activeVoyage?.originName || 'Simulated Route Origin'}</div>
+                  <div>
+                    {formatCoord(originPoint[0], true)}, {formatCoord(originPoint[1], false)}
+                  </div>
+                </div>
+              </Popup>
+            </Marker>
+          )}
+
+          {/* Destination Marker */}
+          {destinationPoint && activeScenario !== 'SOS' && (
+            <Marker position={destinationPoint} icon={destinationIcon}>
+              <Tooltip direction="top" offset={[0, -12]}>
+                Destination: {activeVoyage?.destinationName || 'Planned End (Simulated)'}
+              </Tooltip>
+              <Popup>
+                <div className="vm-popup">
+                  <strong>Destination</strong>
+                  <div>{activeVoyage?.destinationName || 'Simulated Route Destination'}</div>
+                  <div>
+                    {formatCoord(destinationPoint[0], true)}, {formatCoord(destinationPoint[1], false)}
+                  </div>
+                </div>
+              </Popup>
+            </Marker>
+          )}
+
+          {/* Active Underwater Hazard Warning Ring */}
+          {hazardEvaluation.warnings.map((haz) => (
+            <Circle
+              key={`warn-${haz.id}`}
+              center={haz.coordinates}
+              radius={RISK_THRESHOLDS.hazardWarningKm * 1000}
+              pathOptions={{
+                color: haz.kind === 'REEF' ? '#9333ea' : '#ea580c',
+                weight: 1.8,
+                dashArray: '5, 5',
+                fillColor: haz.kind === 'REEF' ? '#a855f7' : '#f97316',
+                fillOpacity: 0.14,
+              }}
+            />
+          ))}
 
           {/* Planned Scenario Route Guide */}
           {activeRoute.length > 1 && (
@@ -1424,12 +1634,12 @@ export function VoyageMap({ scenario = 'NORMAL', onPositionUpdate }) {
             zIndexOffset={1000}
           >
             <Tooltip direction="top" offset={[0, -22]}>
-              {SIMULATED_VESSEL.name} · {currentSnapshot.speedKnots.toFixed(1)}{' '}
-              kn
+              {displayVesselName} · {currentSnapshot.speedKnots.toFixed(1)}{' '}
+              kn{isPaused ? ' (PAUSED)' : ''}
             </Tooltip>
             <Popup>
               <div className="vm-popup">
-                <strong>{SIMULATED_VESSEL.name}</strong>
+                <strong>{displayVesselName}</strong>
                 <div>Scenario: {scenarioMeta.label}</div>
                 <div>
                   GPS: {formatCoord(currentSnapshot.position[0], true)},{' '}
@@ -1527,6 +1737,12 @@ export function VoyageMap({ scenario = 'NORMAL', onPositionUpdate }) {
                   <span className="vm-swatch-wave" />
                 </span>
                 <span>High-Wave Advisory Zone</span>
+              </li>
+              <li className="vm-legend-item">
+                <span className="vm-swatch">
+                  <span style={{ width: 12, height: 12, borderRadius: '50%', background: '#0284c7', border: '1.5px solid #fff', display: 'inline-block' }} />
+                </span>
+                <span>Origin (A) / Dest (B)</span>
               </li>
             </ul>
           )}

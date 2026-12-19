@@ -48,6 +48,7 @@ export default function EventHistory({
   events,
   onClear,
   storageKey = STORAGE_KEYS.EVENT_HISTORY,
+  completedVoyages = [],
 }) {
   const isControlled = Array.isArray(events);
 
@@ -344,10 +345,95 @@ export default function EventHistory({
                 <p style={{ margin: 0, color: '#1e293b', lineHeight: 1.4 }}>
                   {event.message}
                 </p>
+                {(event.vesselName || event.coordinates) && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      gap: '12px',
+                      fontSize: '0.72rem',
+                      color: '#475569',
+                      marginTop: '2px',
+                    }}
+                  >
+                    {event.vesselName && (
+                      <span>
+                        Vessel: <strong>{event.vesselName}</strong>
+                      </span>
+                    )}
+                    {event.coordinates && (
+                      <span>
+                        Coordinates: <span style={{ fontFamily: 'ui-monospace, monospace' }}>{event.coordinates}</span>
+                      </span>
+                    )}
+                  </div>
+                )}
               </li>
             );
           })}
         </ul>
+      )}
+
+      {Array.isArray(completedVoyages) && completedVoyages.length > 0 && (
+        <div
+          style={{
+            marginTop: '8px',
+            paddingTop: '12px',
+            borderTop: '1px solid #e2e8f0',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '8px',
+          }}
+        >
+          <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: '#0f172a' }}>
+            Completed Voyages ({completedVoyages.length})
+          </h3>
+          <div style={{ overflowX: 'auto' }}>
+            <table
+              style={{
+                width: '100%',
+                borderCollapse: 'collapse',
+                fontSize: '0.78rem',
+              }}
+            >
+              <thead>
+                <tr style={{ backgroundColor: '#f8fafc', textAlign: 'left' }}>
+                  <th style={{ padding: '8px', borderBottom: '1px solid #cbd5e1' }}>Vessel / Operator</th>
+                  <th style={{ padding: '8px', borderBottom: '1px solid #cbd5e1' }}>Route</th>
+                  <th style={{ padding: '8px', borderBottom: '1px solid #cbd5e1' }}>Completed</th>
+                  <th style={{ padding: '8px', borderBottom: '1px solid #cbd5e1' }}>Distance</th>
+                  <th style={{ padding: '8px', borderBottom: '1px solid #cbd5e1' }}>Warnings / Changes</th>
+                  <th style={{ padding: '8px', borderBottom: '1px solid #cbd5e1' }}>SOS</th>
+                </tr>
+              </thead>
+              <tbody>
+                {completedVoyages.map((v) => (
+                  <tr key={v.id}>
+                    <td style={{ padding: '8px', borderBottom: '1px solid #e2e8f0' }}>
+                      <strong>{v.vesselName}</strong>
+                      <div style={{ color: '#64748b', fontSize: '0.72rem' }}>{v.fisherName}</div>
+                    </td>
+                    <td style={{ padding: '8px', borderBottom: '1px solid #e2e8f0' }}>
+                      {v.originName} &rarr; {v.destinationName}
+                    </td>
+                    <td style={{ padding: '8px', borderBottom: '1px solid #e2e8f0' }}>
+                      {formatTimestamp(v.completionTime)}
+                    </td>
+                    <td style={{ padding: '8px', borderBottom: '1px solid #e2e8f0' }}>
+                      {Number(v.totalDistanceKm || 0).toFixed(2)} km
+                    </td>
+                    <td style={{ padding: '8px', borderBottom: '1px solid #e2e8f0' }}>
+                      {v.warningCount} / {v.routeChanges}
+                    </td>
+                    <td style={{ padding: '8px', borderBottom: '1px solid #e2e8f0', fontWeight: 700, color: v.sosTriggered ? '#b91c1c' : '#15803d' }}>
+                      {v.sosTriggered ? 'YES (Sim)' : 'No'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       )}
     </section>
   );

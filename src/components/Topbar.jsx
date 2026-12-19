@@ -13,6 +13,7 @@ export default function Topbar({
   vesselName,
   vesselStatus,
   activeScenario = 'NORMAL',
+  isOnline = true,
   lastUpdatedLabel,
   onMenuToggle,
 }) {
@@ -40,7 +41,7 @@ export default function Topbar({
             {vesselName && (
               <>
                 <span className="topbar__divider" aria-hidden="true">/</span>
-                <span className="topbar__vessel-ref">{vesselName} (Sample)</span>
+                <span className="topbar__vessel-ref">{vesselName} (Simulated)</span>
               </>
             )}
           </div>
@@ -49,6 +50,14 @@ export default function Topbar({
       </div>
 
       <div className="topbar__right">
+        <span
+          className={`conn-pill ${isOnline ? 'conn-pill--online' : 'conn-pill--offline'}`}
+          title="Browser network status only — does not confirm satellite or maritime radio connectivity"
+        >
+          <span className="conn-pill__dot" aria-hidden="true" />
+          {isOnline ? 'ONLINE' : 'OFFLINE'}
+        </span>
+
         <span className="topbar__sim-pill" title="Displayed metrics are simulated sample data">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="9" />
@@ -65,13 +74,13 @@ export default function Topbar({
         >
           <span className="status-pill__dot" aria-hidden="true" />
           <span className="status-pill__label">
-            <span className="status-pill__prefix">Vessel Status:</span> {vesselStatus}
+            <span className="status-pill__prefix">Status:</span> {vesselStatus}
           </span>
         </div>
 
         {lastUpdatedLabel && (
           <div className="topbar__timestamp">
-            <span className="topbar__timestamp-label">Sample Snapshot</span>
+            <span className="topbar__timestamp-label">{isOnline ? 'Last Update' : 'Cached Time'}</span>
             <span className="topbar__timestamp-value">{lastUpdatedLabel}</span>
           </div>
         )}

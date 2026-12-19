@@ -49,7 +49,13 @@ function saveSosState(state) {
  * - onEvent: (event: { id, type, message, timestamp, severity }) => void
  * - scenario?: optional dashboard scenario ('SOS' highlights the demo notice)
  */
-export default function SOSPanel({ vesselPosition = null, onEvent, scenario }) {
+export default function SOSPanel({
+  vesselPosition = null,
+  onEvent,
+  scenario,
+  activeVoyage = null,
+  onSosStateChange,
+}) {
   const [sosState, setSosState] = useState(() => loadSavedSosState());
   const [confirmStep, setConfirmStep] = useState(null); // null | 'activate' | 'cancel'
   const [cachedPosition] = useState(() => loadLastKnownPosition());
@@ -97,6 +103,7 @@ export default function SOSPanel({ vesselPosition = null, onEvent, scenario }) {
     saveSosState(nextState);
     setConfirmStep(null);
     setLastActionNote('Simulated SOS activated locally (no external alert sent).');
+    onSosStateChange?.(true, nextState);
 
     const coordText = capturedPosition
       ? formatCoordinates(capturedPosition)
@@ -105,9 +112,12 @@ export default function SOSPanel({ vesselPosition = null, onEvent, scenario }) {
     onEvent?.(
       createVoyageEvent({
         type: EVENT_TYPES.SOS_ACTIVATED,
-        message: `SIMULATED SOS activated at ${coordText} (demo only — no emergency services contacted).`,
+        message: `SIMULATED SOS activated for ${activeVoyage?.vesselName || 'vessel'} at ${coordText} (demo only — no emergency services contacted).`,
         timestamp: activatedAt,
         severity: RISK_LEVELS.DANGER,
+        vesselName: activeVoyage?.vesselName,
+        coordinates: coordText,
+        scenario: SCENARIOS.SOS,
       }),
     );
   };
@@ -119,13 +129,16 @@ export default function SOSPanel({ vesselPosition = null, onEvent, scenario }) {
     saveSosState(null);
     setConfirmStep(null);
     setLastActionNote(`Simulated SOS cancelled at ${formatTimestamp(cancelledAt)}.`);
+    onSosStateChange?.(false, null);
 
     onEvent?.(
       createVoyageEvent({
         type: EVENT_TYPES.SOS_CANCELLED,
-        message: 'SIMULATED SOS alert cancelled by operator (demo only).',
+        message: `SIMULATED SOS alert cancelled by operator for ${activeVoyage?.vesselName || 'vessel'} (demo only).`,
         timestamp: cancelledAt,
         severity: RISK_LEVELS.NORMAL,
+        vesselName: activeVoyage?.vesselName,
+        scenario: SCENARIOS.NORMAL,
       }),
     );
   };
@@ -235,6 +248,11 @@ export default function SOSPanel({ vesselPosition = null, onEvent, scenario }) {
           gap: '6px',
         }}
       >
+        {activeVoyage && (
+          <div>
+            Active Vessel: <strong>{activeVoyage.vesselName}</strong> (Operator: {activeVoyage.fisherName})
+          </div>
+        )}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
           <span>Simulated Vessel Coordinates:</span>
           <strong>{formatCoordinates(displayPosition)}</strong>

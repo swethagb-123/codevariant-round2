@@ -1,4 +1,9 @@
-import React, { useState } from 'react'
+import React from 'react'
+import VoyageForm from './VoyageForm'
+import AlertPanel from './AlertPanel'
+import SOSPanel from './SOSPanel'
+import EventHistory from './EventHistory'
+import { formatTimestamp } from '../utils/riskEngine.js'
 
 const SCENARIO_META = {
   NORMAL: {
@@ -23,12 +28,12 @@ const SCENARIO_META = {
   },
 }
 
-const VESSEL_MARKER_POS = {
-  NORMAL: { left: '46%', top: '54%', heading: '062°' },
-  RESTRICTED_ZONE: { left: '66%', top: '38%', heading: '044°' },
-  HIGH_WAVE: { left: '53%', top: '45%', heading: '078°' },
-  SOS: { left: '38%', top: '41%', heading: '015°' },
-}
+const WEATHER_OPTIONS = [
+  { id: 'NORMAL', label: 'Normal' },
+  { id: 'HIGH_WAVE', label: 'High Wave' },
+  { id: 'STRONG_WIND', label: 'Strong Wind' },
+  { id: 'SEVERE_STORM', label: 'Severe Storm' },
+]
 
 function CardIcon({ type }) {
   switch (type) {
@@ -96,7 +101,7 @@ function ScenarioControls({ scenarios, activeScenario, onScenarioChange }) {
         <div>
           <h2 className="panel__title">Demo Scenario Controls</h2>
           <p className="panel__subtitle">
-            Switch between simulated maritime safety scenarios to preview dashboard states.
+            Switch between simulated maritime safety scenarios across the integrated map, alerts, and SOS console.
           </p>
         </div>
         <span className="sample-tag">Sample Simulation</span>
@@ -128,7 +133,65 @@ function ScenarioControls({ scenarios, activeScenario, onScenarioChange }) {
   )
 }
 
-function VesselInfoGrid({ vessel, activeScenario }) {
+function AlternativeRouteBanner({
+  recommendation,
+  onAcceptAlternative,
+  onContinueMonitoring,
+}) {
+  if (!recommendation) return null
+
+  return (
+    <section
+      className={`panel route-rec-panel ${recommendation.isCritical ? 'route-rec-panel--critical' : 'route-rec-panel--warning'}`}
+      role="alert"
+      aria-label="Alternative route recommendation"
+    >
+      <div className="route-rec-panel__body">
+        <div>
+          <span className={`sample-tag ${recommendation.isCritical ? 'sample-tag--critical' : 'sample-tag--warning'}`}>
+            {recommendation.isCritical ? 'CRITICAL CONFLICT · MOVEMENT PAUSED' : 'ROUTE ADVISORY'}
+          </span>
+          <h2 className="route-rec-panel__title">{recommendation.title}</h2>
+          <p className="route-rec-panel__text">{recommendation.reason}</p>
+          <p className="route-rec-panel__check">
+            {recommendation.hasSafeAlternative ? (
+              <>
+                <strong>Alternative Route Found:</strong>{' '}
+                {recommendation.safetyNote} (Fisher confirmation required — alternative routes are simulated and not guaranteed safe.)
+              </>
+            ) : (
+              <>
+                <strong>No Verified Alternative Available:</strong>{' '}
+                {recommendation.safetyNote}
+              </>
+            )}
+          </p>
+        </div>
+
+        <div className="route-rec-panel__actions">
+          {recommendation.hasSafeAlternative && (
+            <button
+              type="button"
+              className="btn btn--success"
+              onClick={onAcceptAlternative}
+            >
+              Accept Alternative Route
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn--secondary"
+            onClick={onContinueMonitoring}
+          >
+            Continue Monitoring
+          </button>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function VesselInfoGrid({ vessel, activeScenario, isOnline }) {
   const tone = SCENARIO_META[activeScenario]?.tone || 'normal'
 
   const cards = [
@@ -136,7 +199,7 @@ function VesselInfoGrid({ vessel, activeScenario }) {
       id: 'vessel-name',
       label: 'Vessel Name',
       value: vessel.name,
-      meta: `IMO ${vessel.imo} (Sample)`,
+      meta: vessel.fisherName ? `Operator: ${vessel.fisherName}` : 'Demo fallback vessel (Simulated)',
       icon: 'vessel',
       tone: 'default',
     },
@@ -144,7 +207,7 @@ function VesselInfoGrid({ vessel, activeScenario }) {
       id: 'latitude',
       label: 'Latitude',
       value: vessel.latitude,
-      meta: 'Simulated WGS84',
+      meta: isOnline ? 'Simulated WGS84' : 'Cached / Possibly Outdated',
       icon: 'lat',
       tone: 'default',
     },
@@ -152,7 +215,7 @@ function VesselInfoGrid({ vessel, activeScenario }) {
       id: 'longitude',
       label: 'Longitude',
       value: vessel.longitude,
-      meta: 'Simulated WGS84',
+      meta: isOnline ? 'Simulated WGS84' : 'Cached / Possibly Outdated',
       icon: 'lon',
       tone: 'default',
     },
@@ -160,7 +223,7 @@ function VesselInfoGrid({ vessel, activeScenario }) {
       id: 'speed',
       label: 'Speed Over Ground',
       value: vessel.speed,
-      meta: `Heading ${vessel.heading} (Sample)`,
+      meta: `Heading ${vessel.heading} · Dist ${vessel.distanceKm} km`,
       icon: 'speed',
       tone: 'default',
     },
@@ -168,7 +231,7 @@ function VesselInfoGrid({ vessel, activeScenario }) {
       id: 'voyage-status',
       label: 'Voyage Status',
       value: vessel.voyageStatus,
-      meta: `Corridor: ${vessel.corridor}`,
+      meta: vessel.corridor,
       icon: 'status',
       tone,
     },
@@ -195,15 +258,32 @@ function VesselInfoGrid({ vessel, activeScenario }) {
   )
 }
 
-function WeatherSummaryCard({ weather }) {
+function WeatherSummaryCard({
+  weather,
+  weatherScenario,
+  onWeatherScenarioChange,
+  isOnline,
+  cachedAt,
+}) {
+  const riskClass =
+    weather.riskLevel === 'DANGER'
+      ? 'sample-tag--critical'
+      : weather.riskLevel === 'WARNING'
+        ? 'sample-tag--warning'
+        : 'sample-tag--normal'
+
   return (
     <section className="panel weather-card" aria-label="Simulated weather summary">
       <div className="panel__header">
         <div>
           <h2 className="panel__title">Weather Summary</h2>
-          <p className="panel__subtitle">Sample marine forecast for vessel sector</p>
+          <p className="panel__subtitle">
+            {isOnline ? 'Simulated marine forecast' : 'Cached forecast (potentially outdated)'}
+          </p>
         </div>
-        <span className="sample-tag">Simulated</span>
+        <span className={`sample-tag ${riskClass}`}>
+          {weather.riskLevel || 'NORMAL'} · SIMULATED
+        </span>
       </div>
 
       <div className="weather-card__condition">
@@ -222,8 +302,8 @@ function WeatherSummaryCard({ weather }) {
             <CardIcon type="wind" />
             <span>Wind Speed</span>
           </div>
-          <div className="weather-metric__value">{weather.windSpeed}</div>
-          <div className="weather-metric__meta">{weather.windDirection}</div>
+          <div className="weather-metric__value">{weather.windSpeedKmh} km/h</div>
+          <div className="weather-metric__meta">Simulated offshore wind</div>
         </div>
 
         <div className="weather-metric">
@@ -231,310 +311,32 @@ function WeatherSummaryCard({ weather }) {
             <CardIcon type="wave" />
             <span>Wave Height</span>
           </div>
-          <div className="weather-metric__value">{weather.waveHeight}</div>
-          <div className="weather-metric__meta">Sea state: {weather.seaState}</div>
+          <div className="weather-metric__value">
+            {Number(weather.waveHeightMeters || 0).toFixed(1)} m
+          </div>
+          <div className="weather-metric__meta">Significant wave estimate</div>
+        </div>
+      </div>
+
+      <div className="weather-selector" role="group" aria-label="Simulate weather condition">
+        <span className="weather-selector__label">Simulate Weather:</span>
+        <div className="weather-selector__pills">
+          {WEATHER_OPTIONS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              className={`filter-pill ${weatherScenario === opt.id ? 'filter-pill--active' : ''}`}
+              onClick={() => onWeatherScenarioChange(opt.id)}
+            >
+              {opt.label}
+            </button>
+          ))}
         </div>
       </div>
 
       <div className="weather-card__footer">
-        <span>Visibility: <strong>{weather.visibility}</strong></span>
-        <span>Barometer: <strong>{weather.pressure}</strong></span>
-      </div>
-    </section>
-  )
-}
-
-function MapPlaceholder({ vessel, activeScenario, expanded = false, mapSlot }) {
-  const marker = VESSEL_MARKER_POS[activeScenario] || VESSEL_MARKER_POS.NORMAL
-  const tone = SCENARIO_META[activeScenario]?.tone || 'normal'
-
-  return (
-    <section
-      className={`panel map-panel ${expanded ? 'map-panel--expanded' : ''}`}
-      aria-label="Live Voyage Map placeholder"
-    >
-      <div className="panel__header">
-        <div>
-          <h2 className="panel__title">Live Voyage Map</h2>
-          <p className="panel__subtitle">
-            Map module placeholder — displays simulated vessel sector until map integration is connected.
-          </p>
-        </div>
-        <div className="map-panel__badges">
-          <span className="sample-tag">Placeholder · Simulated</span>
-        </div>
-      </div>
-
-      <div className="map-canvas">
-        {mapSlot ? (
-          mapSlot
-        ) : (
-          <>
-            <div className="map-canvas__grid" aria-hidden="true" />
-
-            <svg
-              className="map-canvas__svg"
-              viewBox="0 0 800 420"
-              preserveAspectRatio="xMidYMid slice"
-              aria-hidden="true"
-            >
-              {/* Subtle simulated depth contours */}
-              <path
-                d="M0 300 Q180 250 340 290 T680 250 L800 265 L800 420 L0 420 Z"
-                className="map-contour"
-              />
-              <path
-                d="M0 110 Q150 60 290 120 T620 95 L800 130 L800 0 L0 0 Z"
-                className="map-contour map-contour--upper"
-              />
-
-              {/* Simulated planned route */}
-              <path
-                d="M110 305 C230 270, 310 250, 370 226 C460 190, 560 165, 690 132"
-                className="map-route"
-              />
-
-              {/* Highlighted simulated zone for RESTRICTED_ZONE scenario */}
-              <polygon
-                points="485,115 620,100 660,185 520,210"
-                className={`map-zone map-zone--restricted ${activeScenario === 'RESTRICTED_ZONE' ? 'map-zone--active' : ''}`}
-              />
-
-              {/* Highlighted swell overlay for HIGH_WAVE scenario */}
-              <circle
-                cx="424"
-                cy="189"
-                r="76"
-                className={`map-zone map-zone--wave ${activeScenario === 'HIGH_WAVE' ? 'map-zone--active' : ''}`}
-              />
-
-              {/* Waypoints */}
-              <circle cx="110" cy="305" r="5" className="map-waypoint" />
-              <circle cx="690" cy="132" r="5" className="map-waypoint map-waypoint--dest" />
-              <text x="92" y="328" className="map-label">WP-01</text>
-              <text x="668" y="120" className="map-label">WP-04 (Sample)</text>
-              <text x="515" y="156" className="map-label map-label--zone">Restricted Sector</text>
-            </svg>
-
-            <div className="map-axis map-axis--top" aria-hidden="true">
-              <span>072°00&apos;E</span>
-              <span>072°30&apos;E</span>
-              <span>073°00&apos;E</span>
-              <span>073°30&apos;E</span>
-            </div>
-
-            <div className="map-axis map-axis--left" aria-hidden="true">
-              <span>19°20&apos;N</span>
-              <span>19°00&apos;N</span>
-              <span>18°40&apos;N</span>
-            </div>
-
-            <div
-              className={`map-vessel-marker map-vessel-marker--${tone}`}
-              style={{ left: marker.left, top: marker.top }}
-            >
-              <span className="map-vessel-marker__ring" aria-hidden="true" />
-              <span className="map-vessel-marker__dot" aria-hidden="true" />
-              <div className="map-vessel-marker__tooltip">
-                <strong>{vessel.name}</strong>
-                <span>{vessel.latitude}, {vessel.longitude}</span>
-              </div>
-            </div>
-
-            <div className="map-overlay-card">
-              <div className="map-overlay-card__title">Live Voyage Map</div>
-              <div className="map-overlay-card__text">
-                Leaflet map slot ready for teammate integration (simulated coordinates shown).
-              </div>
-            </div>
-
-            <div className="map-legend" aria-label="Map legend">
-              <span className="map-legend__item">
-                <i className="map-legend__swatch map-legend__swatch--route" /> Planned Route
-              </span>
-              <span className="map-legend__item">
-                <i className="map-legend__swatch map-legend__swatch--zone" /> Restricted Zone
-              </span>
-              <span className="map-legend__item">
-                <i className={`map-legend__swatch map-legend__swatch--${tone}`} /> Simulated Vessel
-              </span>
-            </div>
-          </>
-        )}
-      </div>
-    </section>
-  )
-}
-
-function AlertsPanel({ alerts, title = 'Recent Alerts', showFilters = false, onViewAll }) {
-  const [severityFilter, setSeverityFilter] = useState('ALL')
-
-  const filteredAlerts = showFilters && severityFilter !== 'ALL'
-    ? alerts.filter((alert) => alert.severity === severityFilter)
-    : alerts
-
-  return (
-    <section className="panel alerts-panel" aria-label={title}>
-      <div className="panel__header">
-        <div>
-          <h2 className="panel__title">{title}</h2>
-          <p className="panel__subtitle">Sample safety notifications based on active scenario</p>
-        </div>
-        {onViewAll && (
-          <button type="button" className="text-btn" onClick={onViewAll}>
-            View all
-          </button>
-        )}
-      </div>
-
-      {showFilters && (
-        <div className="filter-pills" role="group" aria-label="Filter alerts by severity">
-          {['ALL', 'CRITICAL', 'WARNING', 'INFO'].map((level) => (
-            <button
-              key={level}
-              type="button"
-              className={`filter-pill ${severityFilter === level ? 'filter-pill--active' : ''}`}
-              onClick={() => setSeverityFilter(level)}
-            >
-              {level}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {filteredAlerts.length === 0 ? (
-        <div className="empty-state">
-          No simulated alerts match the selected filter.
-        </div>
-      ) : (
-        <ul className="alerts-list">
-          {filteredAlerts.map((alert) => (
-            <li
-              key={alert.id}
-              className={`alert-item alert-item--${alert.severity.toLowerCase()}`}
-            >
-              <div className="alert-item__top">
-                <span className={`severity-badge severity-badge--${alert.severity.toLowerCase()}`}>
-                  {alert.severity}
-                </span>
-                <span className="alert-item__time">{alert.time}</span>
-              </div>
-              <div className="alert-item__title">{alert.title}</div>
-              <p className="alert-item__message">{alert.message}</p>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  )
-}
-
-function EventHistoryPanel({ events, compact = false, onViewAll }) {
-  const visibleEvents = compact ? events.slice(0, 4) : events
-
-  return (
-    <section className="panel history-panel" aria-label="Event History">
-      <div className="panel__header">
-        <div>
-          <h2 className="panel__title">Event History</h2>
-          <p className="panel__subtitle">
-            Simulated audit trail including scenario switches made in this session
-          </p>
-        </div>
-        {onViewAll && (
-          <button type="button" className="text-btn" onClick={onViewAll}>
-            Open full log
-          </button>
-        )}
-      </div>
-
-      <div className="table-wrap">
-        <table className="history-table">
-          <thead>
-            <tr>
-              <th>Time (Simulated)</th>
-              <th>Scenario</th>
-              <th>Event</th>
-              <th>Severity</th>
-            </tr>
-          </thead>
-          <tbody>
-            {visibleEvents.map((event) => (
-              <tr key={event.id}>
-                <td className="mono">{event.time}</td>
-                <td>
-                  <span className={`scenario-tag scenario-tag--${SCENARIO_META[event.scenario]?.tone || 'normal'}`}>
-                    {event.scenario}
-                  </span>
-                </td>
-                <td>{event.description}</td>
-                <td>
-                  <span className={`severity-badge severity-badge--${event.severity.toLowerCase()}`}>
-                    {event.severity}
-                  </span>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  )
-}
-
-function SosSimulationPanel({ vessel, activeScenario, onScenarioChange }) {
-  const isSos = activeScenario === 'SOS'
-
-  return (
-    <section className={`panel sos-panel ${isSos ? 'sos-panel--active' : ''}`} aria-label="SOS simulation console">
-      <div className="sos-panel__banner">
-        <div>
-          <span className="sample-tag sample-tag--critical">SIMULATION ONLY · NO REAL DISTRESS SIGNAL</span>
-          <h2 className="sos-panel__title">
-            {isSos ? 'SOS Distress Scenario Active (Simulated)' : 'SOS Distress Simulation Console'}
-          </h2>
-          <p className="sos-panel__text">
-            Test how the monitoring interface responds to an emergency beacon without transmitting any live maritime signal.
-          </p>
-        </div>
-
-        <div className="sos-panel__actions">
-          {!isSos ? (
-            <button
-              type="button"
-              className="btn btn--danger"
-              onClick={() => onScenarioChange('SOS')}
-            >
-              Trigger Simulated SOS
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="btn btn--primary"
-              onClick={() => onScenarioChange('NORMAL')}
-            >
-              Reset to NORMAL
-            </button>
-          )}
-        </div>
-      </div>
-
-      <div className="sos-grid">
-        <div className="sos-card">
-          <div className="sos-card__label">Last Simulated Coordinates</div>
-          <div className="sos-card__value mono">{vessel.latitude}, {vessel.longitude}</div>
-          <div className="sos-card__meta">Sample beacon fix · Not GPS live data</div>
-        </div>
-        <div className="sos-card">
-          <div className="sos-card__label">Vessel Speed &amp; Heading</div>
-          <div className="sos-card__value">{vessel.speed} · {vessel.heading}</div>
-          <div className="sos-card__meta">Simulated kinematics</div>
-        </div>
-        <div className="sos-card">
-          <div className="sos-card__label">Simulated Escalation Channel</div>
-          <div className="sos-card__value">{isSos ? 'MRCC Mock Alert Queued' : 'Standby'}</div>
-          <div className="sos-card__meta">Demo safety module integration point</div>
-        </div>
+        <span>Updated: <strong>{formatTimestamp(cachedAt || weather.timestamp)}</strong></span>
+        <span>{isOnline ? 'SIMULATED' : 'CACHED'}</span>
       </div>
     </section>
   )
@@ -543,13 +345,32 @@ function SosSimulationPanel({ vessel, activeScenario, onScenarioChange }) {
 export default function Dashboard({
   activeView = 'dashboard',
   vessel,
+  vesselPositionObj,
   weather,
-  alerts = [],
+  weatherScenario,
+  onWeatherScenarioChange,
+  restrictedZones,
+  polygonRisk,
+  hazardWarnings = [],
   events = [],
+  completedVoyages = [],
   scenarios = ['NORMAL', 'RESTRICTED_ZONE', 'HIGH_WAVE', 'SOS'],
   activeScenario = 'NORMAL',
   onScenarioChange,
   onSelectView,
+  onEvent,
+  onClearEvents,
+  activeVoyage = null,
+  lastSummary = null,
+  onStartVoyage,
+  onCompleteVoyage,
+  onDismissSummary,
+  routeRecommendation = null,
+  onAcceptAlternative,
+  onContinueMonitoring,
+  onSosStateChange,
+  isOnline = true,
+  lastSyncAt = null,
   mapSlot = null,
 }) {
   return (
@@ -561,9 +382,24 @@ export default function Dashboard({
           <line x1="12" y1="16" x2="12.01" y2="16" />
         </svg>
         <span>
-          <strong>Simulated Demo Environment:</strong> All vessel coordinates, weather readings, alerts, and events shown below are sample data for hackathon demonstration purposes. No live maritime feed is connected.
+          <strong>SIMULATED DEMO ENVIRONMENT:</strong> All vessel coordinates, routes, weather conditions, underwater hazards, and alerts are illustrative sample data. Not live GPS or official maritime navigation guidance.
         </span>
       </div>
+
+      {!isOnline && (
+        <div className="offline-banner" role="status">
+          <strong>OFFLINE MODE:</strong> Browser connectivity lost. Displaying cached vessel position, weather, and event history
+          {lastSyncAt ? ` (last cached ${formatTimestamp(lastSyncAt)})` : ''}. Cached data may be outdated.
+        </div>
+      )}
+
+      <VoyageForm
+        activeVoyage={activeVoyage}
+        lastSummary={lastSummary}
+        onStartVoyage={onStartVoyage}
+        onCompleteVoyage={onCompleteVoyage}
+        onDismissSummary={onDismissSummary}
+      />
 
       <ScenarioControls
         scenarios={scenarios}
@@ -571,80 +407,149 @@ export default function Dashboard({
         onScenarioChange={onScenarioChange}
       />
 
+      <AlternativeRouteBanner
+        recommendation={routeRecommendation}
+        onAcceptAlternative={onAcceptAlternative}
+        onContinueMonitoring={onContinueMonitoring}
+      />
+
       {activeView === 'dashboard' && (
         <>
-          <VesselInfoGrid vessel={vessel} activeScenario={activeScenario} />
+          <VesselInfoGrid
+            vessel={vessel}
+            activeScenario={activeScenario}
+            isOnline={isOnline}
+          />
 
           <div className="main-grid">
-            <MapPlaceholder
-              vessel={vessel}
-              activeScenario={activeScenario}
-              mapSlot={mapSlot}
-            />
+            <div className="map-slot-wrap">{mapSlot}</div>
 
             <div className="side-stack">
-              <WeatherSummaryCard weather={weather} />
-              <AlertsPanel
-                alerts={alerts.slice(0, 3)}
-                onViewAll={() => onSelectView('alerts')}
+              <WeatherSummaryCard
+                weather={weather}
+                weatherScenario={weatherScenario}
+                onWeatherScenarioChange={onWeatherScenarioChange}
+                isOnline={isOnline}
+                cachedAt={lastSyncAt}
+              />
+              <AlertPanel
+                scenario={activeScenario}
+                vesselPosition={vesselPositionObj}
+                weather={weather}
+                restrictedZones={restrictedZones}
+                onEvent={onEvent}
+                polygonRisk={polygonRisk}
+                hazardWarnings={hazardWarnings}
+                activeVoyage={activeVoyage}
+                isOnlineOverride={isOnline}
               />
             </div>
           </div>
 
-          <EventHistoryPanel
+          <EventHistory
             events={events}
-            compact
-            onViewAll={() => onSelectView('history')}
+            onClear={onClearEvents}
+            completedVoyages={completedVoyages}
           />
         </>
       )}
 
       {activeView === 'voyage-map' && (
         <>
-          <VesselInfoGrid vessel={vessel} activeScenario={activeScenario} />
-          <MapPlaceholder
+          <VesselInfoGrid
             vessel={vessel}
             activeScenario={activeScenario}
-            expanded
-            mapSlot={mapSlot}
+            isOnline={isOnline}
           />
+          <div className="map-slot-wrap map-slot-wrap--expanded">{mapSlot}</div>
         </>
       )}
 
       {activeView === 'alerts' && (
         <>
-          <VesselInfoGrid vessel={vessel} activeScenario={activeScenario} />
-          <AlertsPanel
-            alerts={alerts}
-            title="Safety Alerts Feed (Simulated)"
-            showFilters
+          <VesselInfoGrid
+            vessel={vessel}
+            activeScenario={activeScenario}
+            isOnline={isOnline}
           />
+          <div className="alerts-layout-grid">
+            <WeatherSummaryCard
+              weather={weather}
+              weatherScenario={weatherScenario}
+              onWeatherScenarioChange={onWeatherScenarioChange}
+              isOnline={isOnline}
+              cachedAt={lastSyncAt}
+            />
+            <AlertPanel
+              scenario={activeScenario}
+              vesselPosition={vesselPositionObj}
+              weather={weather}
+              restrictedZones={restrictedZones}
+              onEvent={onEvent}
+              polygonRisk={polygonRisk}
+              hazardWarnings={hazardWarnings}
+              activeVoyage={activeVoyage}
+              isOnlineOverride={isOnline}
+            />
+          </div>
+          {hazardWarnings.length > 0 && (
+            <section className="panel" aria-label="Marked underwater hazards nearby">
+              <div className="panel__header">
+                <div>
+                  <h2 className="panel__title">Nearby Marked Underwater Hazards</h2>
+                  <p className="panel__subtitle">
+                    Illustrative rocks and reefs only — does not represent all real underwater obstacles.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="text-btn"
+                  onClick={() => onSelectView('voyage-map')}
+                >
+                  Open Map
+                </button>
+              </div>
+              <ul className="alerts-list">
+                {hazardWarnings.map((h) => (
+                  <li key={h.id} className="alert-item alert-item--warning">
+                    <div className="alert-item__title">{h.name}</div>
+                    <p className="alert-item__message">{h.message}</p>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
         </>
       )}
 
       {activeView === 'sos' && (
         <>
-          <SosSimulationPanel
-            vessel={vessel}
-            activeScenario={activeScenario}
-            onScenarioChange={onScenarioChange}
-          />
-          <div className="main-grid">
-            <MapPlaceholder
-              vessel={vessel}
-              activeScenario={activeScenario}
-              mapSlot={mapSlot}
+          <div className="sos-layout-grid">
+            <SOSPanel
+              vesselPosition={vesselPositionObj}
+              onEvent={onEvent}
+              scenario={activeScenario}
+              activeVoyage={activeVoyage}
+              onSosStateChange={onSosStateChange}
             />
-            <div className="side-stack">
-              <WeatherSummaryCard weather={weather} />
-              <AlertsPanel alerts={alerts.slice(0, 3)} title="Active Scenario Alerts" />
-            </div>
+            <WeatherSummaryCard
+              weather={weather}
+              weatherScenario={weatherScenario}
+              onWeatherScenarioChange={onWeatherScenarioChange}
+              isOnline={isOnline}
+              cachedAt={lastSyncAt}
+            />
           </div>
+          <div className="map-slot-wrap">{mapSlot}</div>
         </>
       )}
 
       {activeView === 'history' && (
-        <EventHistoryPanel events={events} />
+        <EventHistory
+          events={events}
+          onClear={onClearEvents}
+          completedVoyages={completedVoyages}
+        />
       )}
     </main>
   )

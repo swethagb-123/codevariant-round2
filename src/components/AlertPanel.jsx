@@ -10,7 +10,9 @@ import {
   formatTimestamp,
   isValidPosition,
   loadLastKnownPosition,
+  loadLastWeather,
   saveLastKnownPosition,
+  saveLastWeather,
 } from '../utils/riskEngine.js';
 import {
   SIMULATED_DATA_NOTICE,
@@ -68,10 +70,17 @@ export default function AlertPanel({
   weather = null,
   restrictedZones,
   onEvent,
+  polygonRisk = null,
+  hazardWarnings = [],
+  activeVoyage = null,
+  isOnlineOverride = null,
 }) {
-  const [isOnline, setIsOnline] = useState(getInitialOnlineStatus);
+  const [browserOnline, setBrowserOnline] = useState(getInitialOnlineStatus);
+  const isOnline = typeof isOnlineOverride === 'boolean' ? isOnlineOverride : browserOnline;
   const [lastKnown, setLastKnown] = useState(() => loadLastKnownPosition());
+  const [cachedWeatherRecord, setCachedWeatherRecord] = useState(() => loadLastWeather());
   const [lastPosKey, setLastPosKey] = useState('');
+  const [lastWeatherKey, setLastWeatherKey] = useState('');
   const [dismissedToastKeys, setDismissedToastKeys] = useState([]);
 
   const onEventRef = useRef(onEvent);
@@ -87,29 +96,35 @@ export default function AlertPanel({
     if (typeof window === 'undefined') return undefined;
 
     const handleOnline = () => {
-      setIsOnline(true);
+      setBrowserOnline(true);
       onEventRef.current?.(
         createVoyageEvent({
           type: EVENT_TYPES.CONNECTIVITY_RESTORED,
           message:
             'Browser network connectivity restored (device/browser status only; not satellite status).',
           severity: RISK_LEVELS.NORMAL,
+          vesselName: activeVoyage?.vesselName,
         }),
       );
     };
 
     const handleOffline = () => {
-      setIsOnline(false);
+      setBrowserOnline(false);
       const latestCached = loadLastKnownPosition();
       if (latestCached) {
         setLastKnown(latestCached);
+      }
+      const latestWeather = loadLastWeather();
+      if (latestWeather) {
+        setCachedWeatherRecord(latestWeather);
       }
       onEventRef.current?.(
         createVoyageEvent({
           type: EVENT_TYPES.CONNECTIVITY_LOST,
           message:
-            'Browser network connectivity lost — displaying last known / cached vessel data.',
+            'Browser network connectivity lost — displaying last known / cached vessel & weather data (potentially outdated).',
           severity: RISK_LEVELS.WARNING,
+          vesselName: activeVoyage?.vesselName,
         }),
       );
     };
@@ -121,7 +136,7 @@ export default function AlertPanel({
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, []);
+  }, [activeVoyage?.vesselName]);
 
   // Track last-known valid position in state during render when live coordinates change.
   const hasLivePosition = isValidPosition(vesselPosition);
@@ -162,16 +177,38 @@ export default function AlertPanel({
 
   const usingSimulatedWeather = !weather;
   const effectiveWeather = useMemo(
-    () => weather || getSimulatedWeatherForScenario(scenario),
-    [weather, scenario],
+    () =>
+      !isOnline && cachedWeatherRecord?.weather
+        ? cachedWeatherRecord.weather
+        : weather || getSimulatedWeatherForScenario(scenario),
+    [weather, scenario, isOnline, cachedWeatherRecord],
   );
+
+  // Cache weather in memory and LocalStorage when online.
+  const currentWeatherKey = effectiveWeather
+    ? `${effectiveWeather.id || ''}|${effectiveWeather.waveHeightMeters}|${effectiveWeather.windSpeedKmh}|${effectiveWeather.condition}`
+    : '';
+
+  if (isOnline && effectiveWeather && currentWeatherKey !== lastWeatherKey) {
+    setLastWeatherKey(currentWeatherKey);
+    setCachedWeatherRecord({
+      weather: effectiveWeather,
+      timestamp: effectiveWeather.timestamp || null,
+      label: 'LAST KNOWN / CACHED DATA',
+    });
+  }
+
+  useEffect(() => {
+    if (!isOnline || !effectiveWeather) return;
+    saveLastWeather(effectiveWeather, effectiveWeather.timestamp || new Date().toISOString());
+  }, [isOnline, effectiveWeather]);
 
   // When offline or missing live coordinates, continue evaluating with cached position.
   const evaluationPosition = hasLivePosition
     ? vesselPosition
     : lastKnown?.position || null;
 
-  const assessment = useMemo(
+  const baseAssessment = useMemo(
     () =>
       assessOverallRisk({
         vesselPosition: evaluationPosition,
@@ -181,6 +218,78 @@ export default function AlertPanel({
       }),
     [evaluationPosition, effectiveWeather, effectiveZones, scenario],
   );
+
+  // Merge polygon restricted-zone status & underwater hazard alerts from VoyageMap.
+  const assessment = useMemo(() => {
+    const mergedAlerts = [...baseAssessment.alerts];
+    let mergedRisk = baseAssessment.riskLevel;
+
+    const fallbackTimestamp = effectiveWeather?.timestamp || cachedWeatherRecord?.timestamp || null;
+
+    if (polygonRisk?.isInsideZone) {
+      mergedRisk = RISK_LEVELS.DANGER;
+      const exists = mergedAlerts.some(
+        (a) => a.type === EVENT_TYPES.RESTRICTED_ZONE_DANGER || a.id === 'poly-zone-breach',
+      );
+      if (!exists) {
+        mergedAlerts.unshift({
+          id: 'poly-zone-breach',
+          type: EVENT_TYPES.RESTRICTED_ZONE_ENTERED,
+          severity: RISK_LEVELS.DANGER,
+          title: 'Inside Restricted Maritime Zone',
+          description: polygonRisk.message,
+          timestamp: polygonRisk.timestamp || fallbackTimestamp,
+          vesselPosition: evaluationPosition,
+          zone: null,
+          isSimulated: true,
+        });
+      }
+    } else if (polygonRisk?.isNearZone) {
+      if (mergedRisk === RISK_LEVELS.NORMAL) mergedRisk = RISK_LEVELS.WARNING;
+      const exists = mergedAlerts.some(
+        (a) => a.type === EVENT_TYPES.RESTRICTED_ZONE_WARNING || a.id === 'poly-zone-prox',
+      );
+      if (!exists) {
+        mergedAlerts.unshift({
+          id: 'poly-zone-prox',
+          type: EVENT_TYPES.PROXIMITY_WARNING,
+          severity: RISK_LEVELS.WARNING,
+          title: 'Approaching Restricted Zone Boundary',
+          description: polygonRisk.message,
+          timestamp: polygonRisk.timestamp || fallbackTimestamp,
+          vesselPosition: evaluationPosition,
+          zone: null,
+          isSimulated: true,
+        });
+      }
+    }
+
+    if (Array.isArray(hazardWarnings) && hazardWarnings.length > 0) {
+      if (mergedRisk === RISK_LEVELS.NORMAL) mergedRisk = RISK_LEVELS.WARNING;
+      for (const haz of hazardWarnings) {
+        mergedAlerts.push({
+          id: `hazard-${haz.id}`,
+          type: EVENT_TYPES.UNDERWATER_HAZARD_WARNING,
+          severity: RISK_LEVELS.WARNING,
+          title: `Underwater Hazard: ${haz.name}`,
+          description: haz.message,
+          timestamp: polygonRisk?.timestamp || fallbackTimestamp,
+          vesselPosition: evaluationPosition,
+          zone: null,
+          isSimulated: true,
+        });
+      }
+    }
+
+    const rank = { [RISK_LEVELS.DANGER]: 2, [RISK_LEVELS.WARNING]: 1, [RISK_LEVELS.NORMAL]: 0 };
+    mergedAlerts.sort((a, b) => (rank[b.severity] ?? 0) - (rank[a.severity] ?? 0));
+
+    return {
+      ...baseAssessment,
+      riskLevel: mergedRisk,
+      alerts: mergedAlerts,
+    };
+  }, [baseAssessment, polygonRisk, hazardWarnings, evaluationPosition, effectiveWeather?.timestamp, cachedWeatherRecord?.timestamp]);
 
   const dismissToast = (toastKey) => {
     const timer = toastTimersRef.current.get(toastKey);
@@ -223,6 +332,11 @@ export default function AlertPanel({
             message: `${alert.title}: ${alert.description}`,
             timestamp: alert.timestamp,
             severity: alert.severity,
+            vesselName: activeVoyage?.vesselName,
+            coordinates: evaluationPosition
+              ? formatCoordinates(evaluationPosition)
+              : undefined,
+            scenario,
           }),
         );
       }
@@ -251,7 +365,7 @@ export default function AlertPanel({
         toastTimersRef.current.delete(timerKey);
       }
     }
-  }, [assessment.alerts]);
+  }, [assessment.alerts, activeVoyage?.vesselName, evaluationPosition, scenario]);
 
   const overallStyle =
     SEVERITY_STYLES[assessment.riskLevel] || SEVERITY_STYLES[RISK_LEVELS.NORMAL];
@@ -383,18 +497,23 @@ export default function AlertPanel({
         >
           <div style={{ fontWeight: 700, marginBottom: '4px' }}>
             {!isOnline
-              ? 'OFFLINE — Showing LAST KNOWN / CACHED DATA'
+              ? 'OFFLINE — Showing LAST KNOWN / CACHED DATA (Potentially Outdated)'
               : 'Live coordinates unavailable — Showing LAST KNOWN / CACHED DATA'}
           </div>
           {lastKnown ? (
             <div>
-              <div>Position: {formatCoordinates(lastKnown.position)}</div>
+              <div>Cached Position: {formatCoordinates(lastKnown.position)}</div>
               <div>
-                Cached at:{' '}
+                Position Cached At:{' '}
                 {lastKnown.timestamp
                   ? formatTimestamp(lastKnown.timestamp)
                   : 'Saved during current session'}
               </div>
+              {cachedWeatherRecord?.weather && (
+                <div>
+                  Cached Weather: {cachedWeatherRecord.weather.condition} ({cachedWeatherRecord.weather.waveHeightMeters} m wave, {cachedWeatherRecord.weather.windSpeedKmh} km/h wind) — cached {formatTimestamp(cachedWeatherRecord.timestamp)}
+                </div>
+              )}
             </div>
           ) : (
             <div>No cached vessel position has been saved yet.</div>

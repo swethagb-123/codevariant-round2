@@ -45,8 +45,15 @@ export const SCENARIOS = {
 
 export const EVENT_TYPES = {
   VOYAGE_STARTED: 'VOYAGE_STARTED',
+  VOYAGE_COMPLETED: 'VOYAGE_COMPLETED',
+  PROXIMITY_WARNING: 'PROXIMITY_WARNING',
+  RESTRICTED_ZONE_ENTERED: 'RESTRICTED_ZONE_ENTERED',
   RESTRICTED_ZONE_WARNING: 'RESTRICTED_ZONE_WARNING',
   RESTRICTED_ZONE_DANGER: 'RESTRICTED_ZONE_DANGER',
+  ALTERNATIVE_ROUTE_SUGGESTED: 'ALTERNATIVE_ROUTE_SUGGESTED',
+  ALTERNATIVE_ROUTE_ACCEPTED: 'ALTERNATIVE_ROUTE_ACCEPTED',
+  WEATHER_WARNING: 'WEATHER_WARNING',
+  UNDERWATER_HAZARD_WARNING: 'UNDERWATER_HAZARD_WARNING',
   HIGH_WAVE: 'HIGH_WAVE',
   STRONG_WIND: 'STRONG_WIND',
   SOS_ACTIVATED: 'SOS_ACTIVATED',
@@ -62,6 +69,9 @@ export const EVENT_TYPES = {
 export const STORAGE_KEYS = {
   EVENT_HISTORY: 'maritime_safety_event_history_v1',
   LAST_KNOWN_POSITION: 'maritime_safety_last_known_position_v1',
+  LAST_WEATHER: 'maritime_safety_last_weather_v1',
+  ACTIVE_VOYAGE: 'maritime_safety_active_voyage_v1',
+  COMPLETED_VOYAGES: 'maritime_safety_completed_voyages_v1',
   SOS_STATE: 'maritime_safety_sos_state_v1',
 };
 
@@ -1096,8 +1106,178 @@ export function assessOverallRisk({
 /* -------------------------------------------------------------------------- */
 
 /**
+ * Evaluates distance from a vessel position to marked underwater hazards
+ * (rocks and coral reefs). Returns nearest hazard and active warnings.
+ * NOTE: Marked hazards are illustrative only and do not cover all real obstacles.
+ */
+export function evaluateUnderwaterHazards(
+  position,
+  hazards = [],
+  warningKm = 1.0,
+) {
+  if (!Array.isArray(hazards) || hazards.length === 0) {
+    return { nearestHazard: null, distanceKm: Infinity, warnings: [] };
+  }
+
+  let vessel;
+  try {
+    vessel = normalizePoint(position);
+  } catch {
+    return { nearestHazard: null, distanceKm: Infinity, warnings: [] };
+  }
+
+  let nearestHazard = null;
+  let minDistanceKm = Infinity;
+  const warnings = [];
+
+  for (const hazard of hazards) {
+    if (!hazard?.coordinates) continue;
+    const distKm = calculateDistance(vessel, hazard.coordinates, 'km');
+    if (distKm < minDistanceKm) {
+      minDistanceKm = distKm;
+      nearestHazard = { ...hazard, distanceKm: distKm };
+    }
+    if (distKm <= warningKm) {
+      warnings.push({
+        id: hazard.id || hazard.name,
+        name: hazard.name,
+        kind: hazard.kind || 'HAZARD',
+        coordinates: hazard.coordinates,
+        distanceKm: Number(distKm.toFixed(2)),
+        message: `Vessel is ${distKm.toFixed(2)} km from marked hazard "${hazard.name}" (illustrative obstacle data).`,
+      });
+    }
+  }
+
+  warnings.sort((a, b) => a.distanceKm - b.distanceKm);
+
+  return {
+    nearestHazard,
+    distanceKm: minDistanceKm,
+    warnings,
+  };
+}
+
+/**
+ * Checks whether a candidate route avoids the restricted polygon and stays
+ * clear of marked underwater hazards. Samples intermediate points along each
+ * route segment so polygon crossings between waypoints are detected.
+ */
+export function checkRouteSafety(
+  route,
+  restrictedPolygon = [],
+  hazards = [],
+  hazardClearanceKm = 0.5,
+) {
+  if (!Array.isArray(route) || route.length < 2) {
+    return {
+      isSafe: false,
+      entersRestrictedZone: false,
+      minZoneDistanceKm: Infinity,
+      hazardConflicts: [],
+      reason: 'Route does not contain enough waypoints to verify.',
+    };
+  }
+
+  const samplesPerSegment = 12;
+  let entersRestrictedZone = false;
+  let minZoneDistanceKm = Infinity;
+  const conflictMap = new Map();
+
+  for (let i = 0; i < route.length - 1; i++) {
+    const start = normalizePoint(route[i]);
+    const end = normalizePoint(route[i + 1]);
+
+    for (let s = 0; s <= samplesPerSegment; s++) {
+      const t = s / samplesPerSegment;
+      const sample = [
+        start.lat + (end.lat - start.lat) * t,
+        start.lng + (end.lng - start.lng) * t,
+      ];
+
+      if (restrictedPolygon.length >= 3) {
+        if (isInsideRestrictedZone(sample, restrictedPolygon)) {
+          entersRestrictedZone = true;
+          minZoneDistanceKm = 0;
+        } else {
+          const dZone = getRestrictedZoneDistance(sample, restrictedPolygon, 'km');
+          if (dZone < minZoneDistanceKm) {
+            minZoneDistanceKm = dZone;
+          }
+        }
+      }
+
+      for (const hazard of hazards) {
+        if (!hazard?.coordinates) continue;
+        const dHaz = calculateDistance(sample, hazard.coordinates, 'km');
+        if (dHaz <= hazardClearanceKm) {
+          const existing = conflictMap.get(hazard.id || hazard.name);
+          if (!existing || dHaz < existing.distanceKm) {
+            conflictMap.set(hazard.id || hazard.name, {
+              id: hazard.id || hazard.name,
+              name: hazard.name,
+              kind: hazard.kind || 'HAZARD',
+              distanceKm: Number(dHaz.toFixed(2)),
+            });
+          }
+        }
+      }
+    }
+  }
+
+  const hazardConflicts = Array.from(conflictMap.values());
+  const isSafe = !entersRestrictedZone && hazardConflicts.length === 0;
+
+  let reason = 'Route avoids the simulated restricted zone and marked hazards (illustrative check only).';
+  if (entersRestrictedZone) {
+    reason = 'Candidate route intersects the simulated restricted maritime zone.';
+  } else if (hazardConflicts.length > 0) {
+    reason = `Candidate route passes close to marked hazard: ${hazardConflicts[0].name}.`;
+  }
+
+  return {
+    isSafe,
+    entersRestrictedZone,
+    minZoneDistanceKm,
+    hazardConflicts,
+    reason,
+  };
+}
+
+/**
+ * Converts a polygon restricted zone into an approximate circular descriptor
+ * so circular-zone summary helpers can reference the same coordinates.
+ */
+export function polygonToZoneSummary(polygonZone) {
+  const coords = polygonZone?.coordinates;
+  if (!Array.isArray(coords) || coords.length < 3) {
+    return FALLBACK_RESTRICTED_ZONES[0];
+  }
+
+  const pts = coords.map(normalizePoint);
+  const centerLat = pts.reduce((sum, p) => sum + p.lat, 0) / pts.length;
+  const centerLng = pts.reduce((sum, p) => sum + p.lng, 0) / pts.length;
+  const center = { lat: centerLat, lng: centerLng };
+
+  let maxRadiusMeters = 0;
+  for (const pt of pts) {
+    const d = calculateDistanceMeters(center, pt);
+    if (d !== null && d > maxRadiusMeters) {
+      maxRadiusMeters = d;
+    }
+  }
+
+  return {
+    id: polygonZone.id || 'restricted-zone-poly',
+    name: polygonZone.name || 'Restricted Maritime Zone',
+    center,
+    radiusMeters: Math.round(maxRadiusMeters),
+  };
+}
+
+/**
  * Create a standardized voyage event matching the project contract:
- *   { id, type, message, timestamp, severity }
+ *   { id, type, message, timestamp, severity, vesselName?, coordinates?, scenario? }
  */
 export function createVoyageEvent({
   id,
@@ -1105,6 +1285,9 @@ export function createVoyageEvent({
   message = 'Voyage event recorded',
   timestamp,
   severity = RISK_LEVELS.NORMAL,
+  vesselName,
+  coordinates,
+  scenario,
 } = {}) {
   const safeSeverity = RISK_LEVELS[severity] ? severity : RISK_LEVELS.NORMAL;
   const isoTimestamp = timestamp || new Date().toISOString();
@@ -1112,13 +1295,19 @@ export function createVoyageEvent({
     id ||
     `${type}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
-  return {
+  const event = {
     id: String(uniqueId),
     type: String(type),
     message: String(message),
     timestamp: isoTimestamp,
     severity: safeSeverity,
   };
+
+  if (vesselName) event.vesselName = String(vesselName);
+  if (coordinates) event.coordinates = coordinates;
+  if (scenario) event.scenario = String(scenario);
+
+  return event;
 }
 
 /**
@@ -1243,5 +1432,107 @@ export function loadLastKnownPosition(
     };
   } catch {
     return null;
+  }
+}
+
+export function saveLastWeather(
+  weather,
+  timestamp = new Date().toISOString(),
+  storageKey = STORAGE_KEYS.LAST_WEATHER,
+) {
+  if (!weather || typeof weather !== 'object') return null;
+  const record = {
+    weather: { ...weather },
+    timestamp,
+    label: 'LAST KNOWN / CACHED DATA',
+  };
+  const storage = getSafeLocalStorage();
+  if (storage) {
+    try {
+      storage.setItem(storageKey, JSON.stringify(record));
+    } catch {
+      // Ignore storage errors gracefully.
+    }
+  }
+  return record;
+}
+
+export function loadLastWeather(storageKey = STORAGE_KEYS.LAST_WEATHER) {
+  const storage = getSafeLocalStorage();
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(storageKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.weather || typeof parsed.weather !== 'object') return null;
+    return {
+      weather: parsed.weather,
+      timestamp: parsed.timestamp || null,
+      label: 'LAST KNOWN / CACHED DATA',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveActiveVoyage(
+  voyage,
+  storageKey = STORAGE_KEYS.ACTIVE_VOYAGE,
+) {
+  const storage = getSafeLocalStorage();
+  if (!storage) return;
+  try {
+    if (!voyage) {
+      storage.removeItem(storageKey);
+    } else {
+      storage.setItem(storageKey, JSON.stringify(voyage));
+    }
+  } catch {
+    // Ignore storage errors gracefully.
+  }
+}
+
+export function loadActiveVoyage(storageKey = STORAGE_KEYS.ACTIVE_VOYAGE) {
+  const storage = getSafeLocalStorage();
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(storageKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || !parsed.id) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCompletedVoyages(
+  voyages,
+  storageKey = STORAGE_KEYS.COMPLETED_VOYAGES,
+) {
+  const storage = getSafeLocalStorage();
+  if (!storage) return;
+  try {
+    storage.setItem(
+      storageKey,
+      JSON.stringify(Array.isArray(voyages) ? voyages : []),
+    );
+  } catch {
+    // Ignore storage errors gracefully.
+  }
+}
+
+export function loadCompletedVoyages(
+  storageKey = STORAGE_KEYS.COMPLETED_VOYAGES,
+) {
+  const storage = getSafeLocalStorage();
+  if (!storage) return [];
+  try {
+    const raw = storage.getItem(storageKey);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
   }
 }

@@ -1648,3 +1648,349 @@ button:focus-visible {
     max-width: none;
   }
 }
+
+/* ==========================================================================
+   Integrated Voyage Management, Offline Status & Route Recommendation Styles
+   ========================================================================== */
+
+.conn-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.conn-pill__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.conn-pill--online {
+  color: #166534;
+  background: #dcfce7;
+  border-color: #86efac;
+}
+
+.conn-pill--offline {
+  color: #991b1b;
+  background: #fee2e2;
+  border-color: #fca5a5;
+  animation: pulseBadge 1.6s infinite;
+}
+
+.offline-banner {
+  padding: 11px 14px;
+  border-radius: var(--radius-md);
+  background: #fff7ed;
+  border: 1px solid #fb923c;
+  color: #9a3412;
+  font-size: 13px;
+}
+
+/* Voyage Registration Form */
+.voyage-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.voyage-form__grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.form-field label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--navy-900);
+}
+
+.form-field .req {
+  color: #dc2626;
+}
+
+.form-field input,
+.form-field select {
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-white);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 13px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.form-field input:focus,
+.form-field select:focus {
+  outline: none;
+  border-color: var(--ocean-500);
+  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.18);
+}
+
+.form-field input[aria-invalid="true"],
+.form-field select[aria-invalid="true"] {
+  border-color: #dc2626;
+}
+
+.field-error {
+  font-size: 11.5px;
+  color: #b91c1c;
+  font-weight: 500;
+}
+
+.form-error-banner {
+  margin-bottom: 12px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--critical-bg);
+  border: 1px solid var(--critical-border);
+  color: var(--critical-fg);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.voyage-form__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-color);
+  flex-wrap: wrap;
+}
+
+.voyage-form__note {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* Active Voyage Bar */
+.active-voyage-panel {
+  border-left: 4px solid var(--normal-fg);
+  background: linear-gradient(90deg, #f0fdf9 0%, #ffffff 35%);
+}
+
+.active-voyage-panel__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.active-voyage-panel__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.active-voyage-panel__fisher {
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.confirm-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.confirm-inline__text {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--critical-fg);
+}
+
+/* Completion Summary */
+.voyage-summary-panel {
+  border-left: 4px solid var(--ocean-600);
+}
+
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.summary-item {
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-bg);
+  border: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.summary-item__label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.summary-item__value {
+  font-size: 13.5px;
+  color: var(--navy-900);
+  line-height: 1.3;
+}
+
+.text-critical {
+  color: var(--critical-fg) !important;
+}
+
+.text-normal {
+  color: var(--normal-fg) !important;
+}
+
+/* Alternative Route Recommendation Banner */
+.route-rec-panel--warning {
+  border: 2px solid #f59e0b;
+  background: #fffbeb;
+}
+
+.route-rec-panel--critical {
+  border: 2px solid #dc2626;
+  background: #fef2f2;
+}
+
+.route-rec-panel__body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.route-rec-panel__title {
+  margin: 8px 0 4px;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--navy-900);
+}
+
+.route-rec-panel__text,
+.route-rec-panel__check {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--text-primary);
+  max-width: 780px;
+}
+
+.route-rec-panel__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+/* Additional Buttons */
+.btn--success {
+  background: #0f766e;
+  color: #ffffff;
+}
+
+.btn--secondary {
+  background: var(--surface-white);
+  border-color: var(--border-strong);
+  color: var(--navy-900);
+}
+
+.btn--outline-danger {
+  background: var(--surface-white);
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
+
+.btn--sm {
+  padding: 7px 12px;
+  font-size: 12.5px;
+  border-radius: 8px;
+}
+
+/* Weather Simulator Selector */
+.weather-selector {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.weather-selector__label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.weather-selector__pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Integrated Layout Helpers */
+.map-slot-wrap {
+  min-width: 0;
+  width: 100%;
+}
+
+.map-slot-wrap--expanded .vm-map-stage {
+  height: clamp(460px, 64vh, 640px);
+}
+
+.alerts-layout-grid,
+.sos-layout-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  align-items: start;
+}
+
+@media (max-width: 1280px) {
+  .voyage-form__grid,
+  .summary-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .alerts-layout-grid,
+  .sos-layout-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .voyage-form__grid,
+  .summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .voyage-form__grid,
+  .summary-grid {
+    grid-template-columns: 1fr;
+  }
+}

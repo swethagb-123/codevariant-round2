@@ -36,6 +36,7 @@ export const SCENARIOS = {
 export const RISK_THRESHOLDS = {
   proximityWarningKm: 1.5, // ~0.81 nautical miles
   proximityCautionKm: 2.5, // ~1.35 nautical miles
+  hazardWarningKm: 1.0, // ~0.54 nautical miles for marked underwater hazards
 };
 
 /**
@@ -102,7 +103,7 @@ export const SCENARIO_META = {
 };
 
 /**
- * Illustrative vessel metadata (fictional vessel).
+ * Illustrative vessel metadata (default fallback when no custom voyage is registered).
  */
 export const SIMULATED_VESSEL = {
   id: 'SIM-FV-204',
@@ -111,6 +112,42 @@ export const SIMULATED_VESSEL = {
   callSign: 'SIM-204',
   isIllustrative: true,
 };
+
+/**
+ * Predefined simulated starting locations and destinations for the Start New Voyage form.
+ */
+export const PREDEFINED_LOCATIONS = [
+  {
+    id: 'kochi-harbor',
+    name: 'Kochi Fishing Harbor (Simulated)',
+    coordinates: [9.892, 75.886],
+    region: 'Southwest Sector',
+  },
+  {
+    id: 'vypeen-anchorage',
+    name: 'Vypeen Outer Anchorage (Simulated)',
+    coordinates: [9.960, 76.040],
+    region: 'Northeast Sector',
+  },
+  {
+    id: 'munambam-bank',
+    name: 'Munambam Fishing Bank (Simulated)',
+    coordinates: [9.935, 76.024],
+    region: 'East Sector',
+  },
+  {
+    id: 'chellanam-point',
+    name: 'Chellanam Offshore Point (Simulated)',
+    coordinates: [9.886, 75.892],
+    region: 'South Approach',
+  },
+  {
+    id: 'arabian-grid-west',
+    name: 'Arabian Sea West Grid (Simulated)',
+    coordinates: [9.899, 75.916],
+    region: 'West Channel',
+  },
+];
 
 /**
  * Illustrative restricted maritime zone polygon ([lat, lng] vertices).
@@ -215,6 +252,7 @@ export const UNDERWATER_ROCKS = [
   {
     id: 'sim-rock-01',
     name: 'Submerged Rock Shelf A (Simulated)',
+    kind: 'ROCK',
     coordinates: [9.902, 75.942],
     depthMeters: 4.2,
     note: 'Illustrative underwater rock hazard at low depth.',
@@ -223,6 +261,7 @@ export const UNDERWATER_ROCKS = [
   {
     id: 'sim-rock-02',
     name: 'Basalt Outcrop B (Simulated)',
+    kind: 'ROCK',
     coordinates: [9.948, 75.912],
     depthMeters: 3.1,
     note: 'Illustrative submerged rock cluster west of exclusion zone.',
@@ -231,6 +270,7 @@ export const UNDERWATER_ROCKS = [
   {
     id: 'sim-rock-03',
     name: 'Granite Pinnacle C (Simulated)',
+    kind: 'ROCK',
     coordinates: [9.906, 76.008],
     depthMeters: 5.0,
     note: 'Illustrative rocky ridge east of normal approach.',
@@ -239,6 +279,7 @@ export const UNDERWATER_ROCKS = [
   {
     id: 'sim-rock-04',
     name: 'Shoal Rocks D (Simulated)',
+    kind: 'ROCK',
     coordinates: [9.973, 75.966],
     depthMeters: 2.8,
     note: 'Illustrative shallow rocky ledge north of restricted zone.',
@@ -253,6 +294,7 @@ export const CORAL_REEFS = [
   {
     id: 'sim-reef-01',
     name: 'South Coral Patch (Simulated)',
+    kind: 'REEF',
     coordinates: [9.871, 75.974],
     status: 'Protected Marine Habitat (Simulated)',
     note: 'Illustrative sensitive coral reef zone.',
@@ -261,6 +303,7 @@ export const CORAL_REEFS = [
   {
     id: 'sim-reef-02',
     name: 'West Reef Cluster (Simulated)',
+    kind: 'REEF',
     coordinates: [9.927, 75.902],
     status: 'Shallow Reef Formation (Simulated)',
     note: 'Illustrative coral formation requiring wide berth.',
@@ -269,9 +312,99 @@ export const CORAL_REEFS = [
   {
     id: 'sim-reef-03',
     name: 'Northeast Reef Shelf (Simulated)',
+    kind: 'REEF',
     coordinates: [9.969, 76.018],
     status: 'Protected Coral Shelf (Simulated)',
     note: 'Illustrative reef habitat northeast of restricted zone.',
     isIllustrative: true,
   },
 ];
+
+export const ALL_UNDERWATER_HAZARDS = [...UNDERWATER_ROCKS, ...CORAL_REEFS];
+
+/**
+ * Finds a predefined location by ID.
+ */
+export function getLocationById(locationId) {
+  return (
+    PREDEFINED_LOCATIONS.find((loc) => loc.id === locationId) ||
+    PREDEFINED_LOCATIONS[0]
+  );
+}
+
+/**
+ * Builds a simulated route between two predefined locations, honoring the
+ * active demo scenario when relevant. Not real maritime routing.
+ */
+export function buildSimulatedRoute(originId, destinationId, scenario = 'NORMAL') {
+  if (scenario === SCENARIOS.RESTRICTED_ZONE) {
+    return [...SCENARIO_ROUTES.RESTRICTED_ZONE];
+  }
+  if (scenario === SCENARIOS.HIGH_WAVE) {
+    return [...SCENARIO_ROUTES.HIGH_WAVE];
+  }
+  if (
+    originId === 'kochi-harbor' &&
+    destinationId === 'vypeen-anchorage'
+  ) {
+    return [...SCENARIO_ROUTES.NORMAL];
+  }
+  if (
+    originId === 'arabian-grid-west' &&
+    destinationId === 'munambam-bank'
+  ) {
+    return [...SCENARIO_ROUTES.RESTRICTED_ZONE];
+  }
+
+  const origin = getLocationById(originId);
+  const destination = getLocationById(destinationId);
+  if (!origin || !destination || origin.id === destination.id) {
+    return [...SCENARIO_ROUTES.NORMAL];
+  }
+
+  const [lat1, lng1] = origin.coordinates;
+  const [lat2, lng2] = destination.coordinates;
+  const steps = 6;
+  const waypoints = [];
+
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const curve = Math.sin(t * Math.PI) * -0.012;
+    waypoints.push([
+      Number((lat1 + (lat2 - lat1) * t + curve).toFixed(5)),
+      Number((lng1 + (lng2 - lng1) * t).toFixed(5)),
+    ]);
+  }
+
+  return waypoints;
+}
+
+/**
+ * Builds a detour continuation from the vessel's current position onto the
+ * alternative safe route toward the destination (illustrative prototype only).
+ */
+export function buildAlternativeDetourFromPosition(currentPosition, safeRoute = ALTERNATIVE_SAFE_ROUTE.coordinates) {
+  if (!Array.isArray(currentPosition) || currentPosition.length < 2) {
+    return [...safeRoute];
+  }
+
+  // Pick the nearest southern/eastern safe waypoint strictly forward of the breach.
+  const southSafe = safeRoute.slice(2);
+  let bestIdx = 0;
+  let bestDist = Infinity;
+
+  for (let i = 0; i < southSafe.length; i++) {
+    const dLat = southSafe[i][0] - currentPosition[0];
+    const dLng = southSafe[i][1] - currentPosition[1];
+    const dist = dLat * dLat + dLng * dLng;
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = i;
+    }
+  }
+
+  return [
+    [currentPosition[0], currentPosition[1]],
+    ...southSafe.slice(bestIdx),
+  ];
+}
