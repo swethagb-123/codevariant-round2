@@ -2159,3 +2159,107 @@ button:focus-visible {
     grid-template-columns: 1fr;
   }
 }
+
+/* Connection & Data Freshness Panel */
+.freshness-panel--online {
+  border-left: 4px solid #16a34a;
+}
+
+.freshness-panel--offline {
+  border-left: 4px solid #d97706;
+  background: #fffdf5;
+}
+
+.freshness-panel__sync {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-bg);
+  border: 1px solid var(--border-color);
+}
+
+.freshness-panel__sync-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.freshness-panel__sync-time {
+  font-size: 14px;
+  color: var(--navy-900);
+  font-variant-numeric: tabular-nums;
+}
+
+.freshness-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.freshness-card {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-bg);
+  border: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.freshness-card__title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+}
+
+.freshness-card__value {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--navy-900);
+}
+
+.freshness-card__meta {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.freshness-card__source {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+@media (max-width: 900px) {
+  .freshness-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .freshness-panel__sync {
+    align-items: flex-start;
+    text-align: left;
+  }
+}
+
+/* Final Page Layout Refinements */
+.scenario-bar__buttons--three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.sos-solo-wrap {
+  max-width: 760px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+@media (max-width: 768px) {
+  .scenario-bar__buttons--three {
+    grid-template-columns: 1fr;
+  }
+}

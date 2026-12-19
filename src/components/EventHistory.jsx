@@ -400,6 +400,7 @@ export default function EventHistory({
                 <tr style={{ backgroundColor: '#f8fafc', textAlign: 'left' }}>
                   <th style={{ padding: '8px', borderBottom: '1px solid #cbd5e1' }}>Vessel / Operator</th>
                   <th style={{ padding: '8px', borderBottom: '1px solid #cbd5e1' }}>Route</th>
+                  <th style={{ padding: '8px', borderBottom: '1px solid #cbd5e1' }}>Planned Departure</th>
                   <th style={{ padding: '8px', borderBottom: '1px solid #cbd5e1' }}>Completed</th>
                   <th style={{ padding: '8px', borderBottom: '1px solid #cbd5e1' }}>Distance</th>
                   <th style={{ padding: '8px', borderBottom: '1px solid #cbd5e1' }}>Warnings / Changes</th>
@@ -415,6 +416,9 @@ export default function EventHistory({
                     </td>
                     <td style={{ padding: '8px', borderBottom: '1px solid #e2e8f0' }}>
                       {v.originName} &rarr; {v.destinationName}
+                    </td>
+                    <td style={{ padding: '8px', borderBottom: '1px solid #e2e8f0' }}>
+                      {v.plannedDeparture ? formatTimestamp(v.plannedDeparture) : 'Immediate'}
                     </td>
                     <td style={{ padding: '8px', borderBottom: '1px solid #e2e8f0' }}>
                       {formatTimestamp(v.completionTime)}

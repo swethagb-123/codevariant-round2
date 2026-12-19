@@ -1,3 +1,10 @@
+import {
+  calculateDistance,
+  checkRouteSafety,
+  getClosestBoundaryPoint,
+  isInsideRestrictedZone,
+} from '../utils/riskEngine.js';
+
 /**
  * ILLUSTRATIVE & SIMULATED MARITIME MAP DATA
  *
@@ -388,7 +395,6 @@ export function buildAlternativeDetourFromPosition(currentPosition, safeRoute = 
     return [...safeRoute];
   }
 
-  // Pick the nearest southern/eastern safe waypoint strictly forward of the breach.
   const southSafe = safeRoute.slice(2);
   let bestIdx = 0;
   let bestDist = Infinity;
@@ -407,4 +413,175 @@ export function buildAlternativeDetourFromPosition(currentPosition, safeRoute = 
     [currentPosition[0], currentPosition[1]],
     ...southSafe.slice(bestIdx),
   ];
+}
+
+/**
+ * Dynamically generates a verified alternative route STARTING EXACTLY at the
+ * vessel's current GPS coordinates, exiting the restricted polygon if inside,
+ * routing along hazard-free corridor waypoints, and connecting to destination.
+ *
+ * Returns { isAvailable, route, exitedPolygon, safetyCheck, reason }.
+ */
+export function buildDynamicAlternativeRoute({
+  currentPosition,
+  destination,
+  restrictedPolygon = RESTRICTED_ZONE.coordinates,
+  hazards = ALL_UNDERWATER_HAZARDS,
+  plannedRoute = [],
+  safeCorridor = ALTERNATIVE_SAFE_ROUTE.coordinates,
+  hazardClearanceKm = 0.45,
+}) {
+  if (
+    !Array.isArray(currentPosition) ||
+    currentPosition.length < 2 ||
+    !Number.isFinite(Number(currentPosition[0])) ||
+    !Number.isFinite(Number(currentPosition[1]))
+  ) {
+    return {
+      isAvailable: false,
+      route: null,
+      exitedPolygon: false,
+      safetyCheck: null,
+      reason: 'Current vessel position is unavailable to compute a dynamic detour.',
+    };
+  }
+
+  const start = [Number(currentPosition[0]), Number(currentPosition[1])];
+  const dest =
+    Array.isArray(destination) && destination.length >= 2
+      ? [Number(destination[0]), Number(destination[1])]
+      : Array.isArray(plannedRoute) && plannedRoute.length > 0
+        ? [
+            Number(plannedRoute[plannedRoute.length - 1][0]),
+            Number(plannedRoute[plannedRoute.length - 1][1]),
+          ]
+        : safeCorridor[safeCorridor.length - 1];
+
+  const isInside =
+    restrictedPolygon.length >= 3 &&
+    isInsideRestrictedZone(start, restrictedPolygon);
+
+  const waypoints = [start];
+  let exitPoint = null;
+
+  // If currently inside the restricted polygon, compute an immediate outward exit point
+  // slightly past the closest boundary edge (still anchored at `start`).
+  if (isInside) {
+    const boundary = getClosestBoundaryPoint(start, restrictedPolygon);
+    if (boundary?.point) {
+      const bLat = boundary.point[0];
+      const bLng = boundary.point[1];
+      const dLat = bLat - start[0];
+      const dLng = bLng - start[1];
+      const mag = Math.hypot(dLat, dLng) || 1;
+      // Step ~0.008 deg (~0.9 km) past the polygon boundary outward
+      const stepLat = (dLat / mag) * 0.008;
+      const stepLng = (dLng / mag) * 0.008;
+      const candidateExit = [
+        Number((bLat + stepLat).toFixed(6)),
+        Number((bLng + stepLng).toFixed(6)),
+      ];
+      if (!isInsideRestrictedZone(candidateExit, restrictedPolygon)) {
+        exitPoint = candidateExit;
+        waypoints.push(candidateExit);
+      } else {
+        // Fallback: drop directly south clear of the restricted polygon
+        const southExit = [9.908, start[1]];
+        exitPoint = southExit;
+        waypoints.push(southExit);
+      }
+    }
+  }
+
+  const anchor = exitPoint || start;
+
+  // Select the best forward safe corridor entry index closest to anchor
+  let entryIdx = 0;
+  let bestEntryDist = Infinity;
+  for (let i = 0; i < safeCorridor.length; i++) {
+    const d = calculateDistance(anchor, safeCorridor[i], 'km');
+    if (d < bestEntryDist) {
+      bestEntryDist = d;
+      entryIdx = i;
+    }
+  }
+
+  // Pick safe corridor exit index closest to destination
+  let endIdx = safeCorridor.length - 1;
+  let bestEndDist = Infinity;
+  for (let i = entryIdx; i < safeCorridor.length; i++) {
+    const d = calculateDistance(safeCorridor[i], dest, 'km');
+    if (d < bestEndDist) {
+      bestEndDist = d;
+      endIdx = i;
+    }
+  }
+
+  const corridorCandidates = [
+    // Primary: anchor -> southern/eastern safe corridor from entryIdx to endIdx -> dest
+    [
+      ...waypoints,
+      ...safeCorridor.slice(entryIdx, Math.max(entryIdx + 1, endIdx + 1)),
+      dest,
+    ],
+    // Fallback: route cleanly around the south side of the polygon (index 2+)
+    [
+      ...waypoints,
+      ...safeCorridor.slice(2),
+      dest,
+    ],
+    // Fallback 2: anchor -> full safe corridor reversed/forward to nearest destination vertex
+    [
+      ...waypoints,
+      safeCorridor[2],
+      safeCorridor[3],
+      safeCorridor[4],
+      safeCorridor[5],
+      dest,
+    ],
+  ];
+
+  // Filter duplicate consecutive points & verify segments after exiting the polygon
+  let bestFailure = null;
+  for (const rawCandidate of corridorCandidates) {
+    const deduped = [];
+    for (const pt of rawCandidate) {
+      const prev = deduped[deduped.length - 1];
+      if (!prev || calculateDistance(prev, pt, 'km') > 0.05) {
+        deduped.push([Number(pt[0]), Number(pt[1])]);
+      }
+    }
+    if (deduped.length < 2) continue;
+
+    // Always verify segments OUTSIDE the initial exit leg when starting inside the zone
+    const routeToVerify = isInside && deduped.length > 2 ? deduped.slice(1) : deduped;
+    const check = checkRouteSafety(
+      routeToVerify,
+      restrictedPolygon,
+      hazards,
+      hazardClearanceKm,
+    );
+
+    if (check.isSafe) {
+      return {
+        isAvailable: true,
+        route: deduped,
+        exitedPolygon: isInside,
+        safetyCheck: check,
+        reason: isInside
+          ? 'Dynamic detour starts at current position, exits the restricted polygon, and follows the verified safe corridor toward the destination (illustrative — not guaranteed safe).'
+          : 'Dynamic detour starts at current position and avoids the restricted zone and marked hazards toward the destination (illustrative — not guaranteed safe).',
+      };
+    }
+
+    if (!bestFailure) bestFailure = check;
+  }
+
+  return {
+    isAvailable: false,
+    route: null,
+    exitedPolygon: isInside,
+    safetyCheck: bestFailure,
+    reason: bestFailure?.reason || 'No verified alternative route avoids the restricted polygon and marked hazards.',
+  };
 }

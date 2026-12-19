@@ -92,15 +92,17 @@ export default function AlertPanel({
     onEventRef.current = onEvent;
   }, [onEvent]);
 
-  // Monitor browser online/offline connectivity only (not satellite/maritime links).
+  // Monitor browser online/offline connectivity only when parent is not already managing it.
   useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
+    if (typeof window === 'undefined' || typeof isOnlineOverride === 'boolean') {
+      return undefined;
+    }
 
     const handleOnline = () => {
       setBrowserOnline(true);
       onEventRef.current?.(
         createVoyageEvent({
-          type: EVENT_TYPES.CONNECTIVITY_RESTORED,
+          type: EVENT_TYPES.CONNECTION_RESTORED,
           message:
             'Browser network connectivity restored (device/browser status only; not satellite status).',
           severity: RISK_LEVELS.NORMAL,
@@ -121,7 +123,7 @@ export default function AlertPanel({
       }
       onEventRef.current?.(
         createVoyageEvent({
-          type: EVENT_TYPES.CONNECTIVITY_LOST,
+          type: EVENT_TYPES.CONNECTION_LOST,
           message:
             'Browser network connectivity lost — displaying last known / cached vessel & weather data (potentially outdated).',
           severity: RISK_LEVELS.WARNING,
@@ -137,7 +139,7 @@ export default function AlertPanel({
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [activeVoyage?.vesselName]);
+  }, [activeVoyage?.vesselName, isOnlineOverride]);
 
   // Track last-known valid position in state during render when live coordinates change.
   const hasLivePosition = isValidPosition(vesselPosition);

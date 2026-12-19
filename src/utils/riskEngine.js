@@ -88,6 +88,8 @@ export const EVENT_TYPES = {
   SOS_CANCELLED: 'SOS_CANCELLED',
   CONNECTIVITY_LOST: 'CONNECTIVITY_LOST',
   CONNECTIVITY_RESTORED: 'CONNECTIVITY_RESTORED',
+  CONNECTION_LOST: 'CONNECTION_LOST',
+  CONNECTION_RESTORED: 'CONNECTION_RESTORED',
 };
 
 /**
@@ -98,6 +100,7 @@ export const STORAGE_KEYS = {
   EVENT_HISTORY: 'maritime_safety_event_history_v1',
   LAST_KNOWN_POSITION: 'maritime_safety_last_known_position_v1',
   LAST_WEATHER: 'maritime_safety_last_weather_v1',
+  LAST_SNAPSHOT: 'maritime_safety_last_snapshot_v1',
   ACTIVE_VOYAGE: 'maritime_safety_active_voyage_v1',
   COMPLETED_VOYAGES: 'maritime_safety_completed_voyages_v1',
   SOS_STATE: 'maritime_safety_sos_state_v1',

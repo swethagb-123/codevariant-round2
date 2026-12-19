@@ -54,6 +54,7 @@ export default function SOSPanel({
   onEvent,
   scenario,
   activeVoyage = null,
+  voyageStatus = 'STANDBY',
   onSosStateChange,
 }) {
   const [sosState, setSosState] = useState(() => loadSavedSosState());
@@ -248,9 +249,18 @@ export default function SOSPanel({
           gap: '6px',
         }}
       >
-        {activeVoyage && (
+        {activeVoyage ? (
+          <>
+            <div>
+              Active Vessel: <strong>{activeVoyage.vesselName}</strong> (Operator: {activeVoyage.fisherName})
+            </div>
+            <div>
+              Voyage Status: <strong>{voyageStatus}</strong>
+            </div>
+          </>
+        ) : (
           <div>
-            Active Vessel: <strong>{activeVoyage.vesselName}</strong> (Operator: {activeVoyage.fisherName})
+            Vessel Status: <strong>{voyageStatus}</strong> (No active voyage registered)
           </div>
         )}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>

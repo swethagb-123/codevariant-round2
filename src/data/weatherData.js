@@ -7,16 +7,22 @@
 
 import { RISK_LEVELS, SCENARIOS } from '../utils/riskEngine.js';
 
-export const SIMULATED_DATA_LABEL = 'SIMULATED DATA';
+export const SIMULATED_DATA_LABEL = 'SIMULATED WEATHER – DEMONSTRATION DATA';
 
 export const SIMULATED_DATA_NOTICE =
-  'SIMULATED DATA ONLY — Not live marine weather or official maritime guidance.';
+  'SIMULATED WEATHER – DEMONSTRATION DATA — Not live marine weather or official maritime guidance.';
 
 /**
  * Configurable update interval for automatic simulated weather progression.
- * Set to 6 seconds for gradual, observable changes during hackathon demos.
+ * Set to 8 seconds for gradual, reproducible changes during hackathon demos.
  */
-export const WEATHER_UPDATE_INTERVAL_MS = 6000;
+export const WEATHER_UPDATE_INTERVAL_MS = 8000;
+
+/**
+ * Configurable starting index in `WEATHER_TIMELINE` for Automatic Monitoring Mode.
+ * Index 0 starts with High Waves (2.8 m, 28 km/h, Rough sea, WARNING).
+ */
+export const DEFAULT_AUTO_WEATHER_START_INDEX = 0;
 
 /**
  * Configurable 4-level weather risk thresholds (simulated prototype limits).
@@ -41,7 +47,7 @@ export const WEATHER_SCENARIOS = {
     waveHeightMeters: 0.9,
     windSpeedKmh: 16,
     seaState: 'Slight (2)',
-    condition: 'Calm seas with light coastal breeze',
+    condition: 'Calm Sea',
     timestamp: '2026-12-19T08:00:00.000Z',
     riskLevel: RISK_LEVELS.NORMAL,
     isSimulated: true,
@@ -50,10 +56,10 @@ export const WEATHER_SCENARIOS = {
   HIGH_WAVE: {
     id: 'high-wave',
     name: 'High-Wave Conditions',
-    waveHeightMeters: 2.9,
-    windSpeedKmh: 32,
+    waveHeightMeters: 2.8,
+    windSpeedKmh: 28,
     seaState: 'Rough (5)',
-    condition: 'Elevated swell with choppy breaking waves',
+    condition: 'High Waves',
     timestamp: '2026-12-19T08:00:00.000Z',
     riskLevel: RISK_LEVELS.WARNING,
     isSimulated: true,
@@ -63,9 +69,9 @@ export const WEATHER_SCENARIOS = {
     id: 'strong-wind',
     name: 'Strong-Wind Conditions',
     waveHeightMeters: 2.0,
-    windSpeedKmh: 46,
+    windSpeedKmh: 44,
     seaState: 'Rough (4–5)',
-    condition: 'Strong gusting offshore winds with whitecaps',
+    condition: 'Strong Winds',
     timestamp: '2026-12-19T08:00:00.000Z',
     riskLevel: RISK_LEVELS.WARNING,
     isSimulated: true,
@@ -74,10 +80,10 @@ export const WEATHER_SCENARIOS = {
   SEVERE_STORM: {
     id: 'severe-storm',
     name: 'Severe Storm Conditions (Extreme Demo)',
-    waveHeightMeters: 4.2,
-    windSpeedKmh: 62,
+    waveHeightMeters: 4.1,
+    windSpeedKmh: 60,
     seaState: 'High (6)',
-    condition: 'Rough dangerous sea state with squalls',
+    condition: 'Severe Squall',
     timestamp: '2026-12-19T08:00:00.000Z',
     riskLevel: RISK_LEVELS.DANGER,
     isSimulated: true,
@@ -89,89 +95,100 @@ export const WEATHER_SCENARIO_LIST = Object.values(WEATHER_SCENARIOS);
 
 /**
  * Deterministic, gradual weather progression used in Automatic Monitoring Mode.
- * Smoothly evolves: Calm Sea -> Moderate Waves -> High Waves -> Strong Winds
- * -> Severe Squall -> Improving Conditions -> Calm Sea.
+ * Starts with High Waves (WARNING) for immediate demonstration reliability:
+ * High Waves -> Strong Winds -> Rough Sea -> Easing Swell -> Improving Conditions
+ * -> Moderate Waves -> Calm Sea -> Building Breeze -> Moderate Swell -> High Waves.
  */
 export const WEATHER_TIMELINE = [
   {
     id: 'auto-stage-0',
-    stageLabel: 'Calm Sea',
-    waveHeightMeters: 0.8,
-    windSpeedKmh: 14,
-    seaState: 'Calm / Slight (1–2)',
-    condition: 'Calm coastal sea with gentle offshore breeze',
+    stageLabel: 'High Waves',
+    condition: 'High Waves',
+    waveHeightMeters: 2.8,
+    windSpeedKmh: 28,
+    seaState: 'Rough',
+    description: 'Elevated simulated swells and choppy coastal breakers (initial demo state).',
   },
   {
     id: 'auto-stage-1',
-    stageLabel: 'Freshening Breeze',
-    waveHeightMeters: 1.3,
-    windSpeedKmh: 20,
-    seaState: 'Slight (2)',
-    condition: 'Light chop developing under steady breeze',
+    stageLabel: 'Strong Winds',
+    condition: 'Strong Winds',
+    waveHeightMeters: 3.0,
+    windSpeedKmh: 42,
+    seaState: 'Rough',
+    description: 'Strengthening offshore gusts producing steep wave faces.',
   },
   {
     id: 'auto-stage-2',
-    stageLabel: 'Moderate Waves',
-    waveHeightMeters: 1.8,
-    windSpeedKmh: 28,
-    seaState: 'Moderate (3)',
-    condition: 'Moderate swells with occasional whitecaps',
+    stageLabel: 'Rough Sea',
+    condition: 'Rough Sea',
+    waveHeightMeters: 3.6,
+    windSpeedKmh: 52,
+    seaState: 'Very Rough',
+    description: 'Peak simulated squall wave height crossing critical threshold.',
   },
   {
     id: 'auto-stage-3',
-    stageLabel: 'Building Swell',
-    waveHeightMeters: 2.1,
-    windSpeedKmh: 33,
-    seaState: 'Moderate–Rough (4)',
-    condition: 'Increasing cross-swell and gusting winds',
+    stageLabel: 'Easing Swell',
+    condition: 'High Waves',
+    waveHeightMeters: 2.6,
+    windSpeedKmh: 36,
+    seaState: 'Rough',
+    description: 'Squall easing gradually; residual high waves and gusty winds persist.',
   },
   {
     id: 'auto-stage-4',
-    stageLabel: 'High Waves',
-    waveHeightMeters: 2.9,
-    windSpeedKmh: 39,
-    seaState: 'Rough (5)',
-    condition: 'High rolling waves and strong offshore gusts',
+    stageLabel: 'Improving Conditions',
+    condition: 'Improving Conditions',
+    waveHeightMeters: 1.9,
+    windSpeedKmh: 26,
+    seaState: 'Moderate',
+    description: 'Sea state steadily calming with decreasing wind speed.',
   },
   {
     id: 'auto-stage-5',
-    stageLabel: 'Strong Winds',
-    waveHeightMeters: 3.2,
-    windSpeedKmh: 48,
-    seaState: 'Very Rough (5–6)',
-    condition: 'Strong winds generating steep breaking chop',
+    stageLabel: 'Moderate Waves',
+    condition: 'Moderate Waves',
+    waveHeightMeters: 1.6,
+    windSpeedKmh: 22,
+    seaState: 'Moderate',
+    description: 'Moderate rolling swells with manageable coastal breeze.',
   },
   {
     id: 'auto-stage-6',
-    stageLabel: 'Severe Squall',
-    waveHeightMeters: 3.9,
-    windSpeedKmh: 58,
-    seaState: 'High (6)',
-    condition: 'Severe simulated squall with heavy swell and gusts',
+    stageLabel: 'Calm Sea',
+    condition: 'Calm Sea',
+    waveHeightMeters: 0.9,
+    windSpeedKmh: 14,
+    seaState: 'Slight',
+    description: 'Settled coastal waters within normal simulated thresholds.',
   },
   {
     id: 'auto-stage-7',
-    stageLabel: 'Easing Storm',
-    waveHeightMeters: 2.7,
-    windSpeedKmh: 40,
-    seaState: 'Rough (5)',
-    condition: 'Squall subsiding; residual high swell persists',
+    stageLabel: 'Building Breeze',
+    condition: 'Calm Sea',
+    waveHeightMeters: 1.3,
+    windSpeedKmh: 19,
+    seaState: 'Slight–Moderate',
+    description: 'Light chop building slowly ahead of next swell cycle.',
   },
   {
     id: 'auto-stage-8',
-    stageLabel: 'Improving Conditions',
-    waveHeightMeters: 1.6,
-    windSpeedKmh: 24,
-    seaState: 'Moderate (3)',
-    condition: 'Conditions improving with diminishing winds',
+    stageLabel: 'Moderate Swell',
+    condition: 'Moderate Waves',
+    waveHeightMeters: 2.0,
+    windSpeedKmh: 25,
+    seaState: 'Moderate',
+    description: 'Renewed moderate swell approaching high-wave threshold.',
   },
   {
     id: 'auto-stage-9',
-    stageLabel: 'Calm Sea Returning',
-    waveHeightMeters: 0.9,
-    windSpeedKmh: 15,
-    seaState: 'Slight (2)',
-    condition: 'Settled coastal waters returning to calm state',
+    stageLabel: 'High Waves Returning',
+    condition: 'High Waves',
+    waveHeightMeters: 2.7,
+    windSpeedKmh: 29,
+    seaState: 'Rough',
+    description: 'Wave height returning to simulated high-wave advisory level.',
   },
 ];
 
@@ -182,7 +199,7 @@ export const WEATHER_TIMELINE_LENGTH = WEATHER_TIMELINE.length;
  * Wraps cleanly around `WEATHER_TIMELINE` for reproducible demonstrations.
  */
 export function generateSimulatedWeatherStep(
-  stepIndex = 0,
+  stepIndex = DEFAULT_AUTO_WEATHER_START_INDEX,
   timestamp = new Date().toISOString(),
 ) {
   const safeIndex =

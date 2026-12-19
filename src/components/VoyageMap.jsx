@@ -975,7 +975,9 @@ export function VoyageMap({
   suggestedAlternative = null,
   isPaused = false,
   highlightRestrictedZone = false,
+  externalTelemetry = null,
 }) {
+  const isControlled = Boolean(externalTelemetry && Array.isArray(externalTelemetry.position));
   const activeScenario = normalizeScenario(scenario);
   const scenarioMeta = SCENARIO_META[activeScenario];
   const fallbackRoute = SCENARIO_ROUTES[activeScenario] ?? SCENARIO_ROUTES.NORMAL;
@@ -1025,8 +1027,12 @@ export function VoyageMap({
 
   const currentRouteKey = `${voyageKey}|${activeScenario}|${JSON.stringify(activeRoute)}`;
 
-  // Animate vessel movement along the active scenario / voyage route.
+  // Animate vessel movement locally ONLY when not driven by parent externalTelemetry.
   useEffect(() => {
+    if (isControlled) {
+      return undefined;
+    }
+
     const isSos = activeScenario === 'SOS';
     const durationMs = LOOP_DURATION_MS[activeScenario] ?? LOOP_DURATION_MS.NORMAL;
     const step =
@@ -1113,15 +1119,28 @@ export function VoyageMap({
       window.clearTimeout(initTimer);
       window.clearInterval(intervalId);
     };
-  }, [activeScenario, routeMetrics, currentRouteKey, isPaused, activeVoyage, activeRoute, fallbackRoute]);
+  }, [isControlled, activeScenario, routeMetrics, currentRouteKey, isPaused, activeVoyage, activeRoute, fallbackRoute]);
 
   // Reset distance counter when a brand-new voyage starts.
   useEffect(() => {
     distanceRef.current = 0;
   }, [voyageKey]);
 
-  // Ensure displayed position immediately matches active route on switch frame.
+  // Ensure displayed position immediately matches external telemetry (controlled) or active route.
   const currentSnapshot = useMemo(() => {
+    if (isControlled) {
+      return {
+        scenario: activeScenario,
+        routeKey: currentRouteKey,
+        progress: externalTelemetry.routeProgress ?? 0,
+        position: externalTelemetry.position,
+        heading: externalTelemetry.heading ?? 0,
+        traversed: Array.isArray(externalTelemetry.traversed)
+          ? externalTelemetry.traversed
+          : [externalTelemetry.position],
+        speedKnots: externalTelemetry.speedKnots ?? 0,
+      };
+    }
     if (animationState.routeKey === currentRouteKey) {
       return animationState;
     }
@@ -1135,7 +1154,7 @@ export function VoyageMap({
       traversed: sample.traversed,
       speedKnots: isPaused ? 0 : computeSimulatedSpeed(activeScenario, 0),
     };
-  }, [animationState, activeScenario, currentRouteKey, routeMetrics, isPaused]);
+  }, [isControlled, externalTelemetry, animationState, activeScenario, currentRouteKey, routeMetrics, isPaused]);
 
   const risk = useMemo(
     () =>

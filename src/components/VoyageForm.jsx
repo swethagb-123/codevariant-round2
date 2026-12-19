@@ -6,6 +6,11 @@ import { formatTimestamp } from '../utils/riskEngine.js';
  * VoyageForm — Vessel registration, Start New Voyage workflow, active voyage
  * controls, and Voyage Completion Summary display.
  */
+function toLocalDateTimeInputValue(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 export default function VoyageForm({
   activeVoyage = null,
   lastSummary = null,
@@ -19,7 +24,12 @@ export default function VoyageForm({
   const [destinationId, setDestinationId] = useState(
     PREDEFINED_LOCATIONS[1]?.id || '',
   );
-  const [plannedDeparture, setPlannedDeparture] = useState('');
+  const [plannedDeparture, setPlannedDeparture] = useState(() =>
+    toLocalDateTimeInputValue(),
+  );
+  const [minDeparture] = useState(() =>
+    toLocalDateTimeInputValue(new Date(Date.now() - 5 * 60 * 1000)),
+  );
   const [errors, setErrors] = useState({});
   const [confirmEnd, setConfirmEnd] = useState(false);
 
@@ -59,10 +69,15 @@ export default function VoyageForm({
       nextErrors.destinationId = 'Destination must be different from the starting location.';
     }
 
+    let normalizedPlannedDeparture = null;
     if (plannedDeparture) {
-      const parsed = Date.parse(plannedDeparture);
-      if (Number.isNaN(parsed)) {
-        nextErrors.plannedDeparture = 'Please enter a valid departure date/time.';
+      const parsedMs = new Date(plannedDeparture).getTime();
+      if (Number.isNaN(parsedMs)) {
+        nextErrors.plannedDeparture = 'Please enter a valid planned departure date and time.';
+      } else if (parsedMs < Date.now() - 5 * 60 * 1000) {
+        nextErrors.plannedDeparture = 'Planned departure cannot be more than 5 minutes in the past.';
+      } else {
+        normalizedPlannedDeparture = new Date(parsedMs).toISOString();
       }
     }
 
@@ -77,7 +92,7 @@ export default function VoyageForm({
       fisherName: trimmedFisher,
       originId,
       destinationId,
-      plannedDeparture: plannedDeparture || null,
+      plannedDeparture: normalizedPlannedDeparture,
     });
   };
 
@@ -89,7 +104,7 @@ export default function VoyageForm({
   const handleStartAnother = () => {
     setVesselName('');
     setFisherName('');
-    setPlannedDeparture('');
+    setPlannedDeparture(toLocalDateTimeInputValue());
     setErrors({});
     onDismissSummary?.();
   };
@@ -134,7 +149,15 @@ export default function VoyageForm({
             <strong className="summary-item__value">{lastSummary.destinationName}</strong>
           </div>
           <div className="summary-item">
-            <span className="summary-item__label">Departure Time</span>
+            <span className="summary-item__label">Planned Departure</span>
+            <strong className="summary-item__value">
+              {lastSummary.plannedDeparture
+                ? formatTimestamp(lastSummary.plannedDeparture)
+                : 'Immediate / Not specified'}
+            </strong>
+          </div>
+          <div className="summary-item">
+            <span className="summary-item__label">Actual Start Time</span>
             <strong className="summary-item__value">
               {formatTimestamp(lastSummary.departureTime)}
             </strong>
@@ -188,10 +211,13 @@ export default function VoyageForm({
             </h2>
             <p className="panel__subtitle">
               <strong>{activeVoyage.originName}</strong> &rarr; <strong>{activeVoyage.destinationName}</strong>
-              {' · '}Departed {formatTimestamp(activeVoyage.startedAt)}
-              {activeVoyage.plannedDeparture
-                ? ` · Planned: ${formatTimestamp(activeVoyage.plannedDeparture)}`
-                : ''}
+              {' · '}Started: {formatTimestamp(activeVoyage.startedAt)}
+              {' · '}Planned Departure:{' '}
+              <strong>
+                {activeVoyage.plannedDeparture
+                  ? formatTimestamp(activeVoyage.plannedDeparture)
+                  : 'Immediate'}
+              </strong>
             </p>
           </div>
 
@@ -344,11 +370,12 @@ export default function VoyageForm({
           </div>
 
           <div className="form-field">
-            <label htmlFor="vf-departure">Planned Departure (Optional)</label>
+            <label htmlFor="vf-departure">Planned Departure Date &amp; Time</label>
             <input
               id="vf-departure"
               type="datetime-local"
               value={plannedDeparture}
+              min={minDeparture}
               onChange={(e) => {
                 setPlannedDeparture(e.target.value);
                 if (errors.plannedDeparture) {
