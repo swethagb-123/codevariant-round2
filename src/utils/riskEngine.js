@@ -36,6 +36,33 @@ export const RISK_LEVELS = {
   DANGER: 'DANGER',
 };
 
+/**
+ * Four-level unified risk scale used across Automatic Monitoring Mode.
+ */
+export const RISK_LEVELS_4 = {
+  NORMAL: 'NORMAL',
+  CAUTION: 'CAUTION',
+  WARNING: 'WARNING',
+  CRITICAL: 'CRITICAL',
+};
+
+const FOUR_LEVEL_PRIORITY = {
+  NORMAL: 0,
+  CAUTION: 1,
+  WARNING: 2,
+  DANGER: 3,
+  CRITICAL: 3,
+};
+
+export const DEFAULT_WEATHER_RISK_THRESHOLDS = {
+  waveCautionMeters: 1.5,
+  waveWarningMeters: 2.2,
+  waveCriticalMeters: 3.5,
+  windCautionKmh: 22,
+  windWarningKmh: 35,
+  windCriticalKmh: 55,
+};
+
 export const SCENARIOS = {
   NORMAL: 'NORMAL',
   RESTRICTED_ZONE: 'RESTRICTED_ZONE',
@@ -53,6 +80,7 @@ export const EVENT_TYPES = {
   ALTERNATIVE_ROUTE_SUGGESTED: 'ALTERNATIVE_ROUTE_SUGGESTED',
   ALTERNATIVE_ROUTE_ACCEPTED: 'ALTERNATIVE_ROUTE_ACCEPTED',
   WEATHER_WARNING: 'WEATHER_WARNING',
+  WEATHER_IMPROVED: 'WEATHER_IMPROVED',
   UNDERWATER_HAZARD_WARNING: 'UNDERWATER_HAZARD_WARNING',
   HIGH_WAVE: 'HIGH_WAVE',
   STRONG_WIND: 'STRONG_WIND',
@@ -283,6 +311,220 @@ export function maxRiskLevel(a, b) {
   const rankB = RISK_PRIORITY[b] ?? 0;
   if (rankB > rankA) return b;
   return RISK_PRIORITY[a] !== undefined ? a : RISK_LEVELS.NORMAL;
+}
+
+/**
+ * Normalize legacy 3-level or 4-level risk labels to the 4-level scale:
+ * NORMAL | CAUTION | WARNING | CRITICAL
+ */
+export function normalizeFourLevelRisk(level) {
+  if (typeof level !== 'string') return RISK_LEVELS_4.NORMAL;
+  const upper = level.trim().toUpperCase();
+  if (upper === 'DANGER' || upper === 'CRITICAL') return RISK_LEVELS_4.CRITICAL;
+  if (upper === 'WARNING') return RISK_LEVELS_4.WARNING;
+  if (upper === 'CAUTION') return RISK_LEVELS_4.CAUTION;
+  return RISK_LEVELS_4.NORMAL;
+}
+
+/**
+ * Pick the highest severity across any number of 4-level risk inputs.
+ */
+export function maxFourLevelRisk(...levels) {
+  let highest = RISK_LEVELS_4.NORMAL;
+  let highestRank = 0;
+
+  for (const raw of levels) {
+    const normalized = normalizeFourLevelRisk(raw);
+    const rank = FOUR_LEVEL_PRIORITY[normalized] ?? 0;
+    if (rank > highestRank) {
+      highestRank = rank;
+      highest = normalized;
+    }
+  }
+
+  return highest;
+}
+
+/**
+ * Dedicated 4-level weather risk classifier: NORMAL | CAUTION | WARNING | CRITICAL.
+ * Uses configurable thresholds (simulated prototype logic only).
+ */
+export function classifyWeatherRisk(weather, customThresholds) {
+  const thresholds = {
+    ...DEFAULT_WEATHER_RISK_THRESHOLDS,
+    ...(customThresholds && typeof customThresholds === 'object'
+      ? customThresholds
+      : {}),
+  };
+
+  if (!weather || typeof weather !== 'object') {
+    return {
+      riskLevel: RISK_LEVELS_4.NORMAL,
+      waveRisk: RISK_LEVELS_4.NORMAL,
+      windRisk: RISK_LEVELS_4.NORMAL,
+      waveHeightMeters: null,
+      windSpeedKmh: null,
+      condition: 'Unavailable',
+      seaState: 'Unknown',
+      message: 'Weather data unavailable — fallback NORMAL status shown.',
+      alerts: [],
+      isSimulated: true,
+    };
+  }
+
+  const waveHeight =
+    typeof weather.waveHeightMeters === 'number' &&
+    Number.isFinite(weather.waveHeightMeters) &&
+    weather.waveHeightMeters >= 0
+      ? weather.waveHeightMeters
+      : null;
+
+  const windSpeed =
+    typeof weather.windSpeedKmh === 'number' &&
+    Number.isFinite(weather.windSpeedKmh) &&
+    weather.windSpeedKmh >= 0
+      ? weather.windSpeedKmh
+      : null;
+
+  const timestamp = weather.timestamp || null;
+  const isSimulated = weather.isSimulated !== false;
+  const alerts = [];
+  let waveRisk = RISK_LEVELS_4.NORMAL;
+  let windRisk = RISK_LEVELS_4.NORMAL;
+
+  if (waveHeight !== null) {
+    if (waveHeight >= thresholds.waveCriticalMeters) {
+      waveRisk = RISK_LEVELS_4.CRITICAL;
+      alerts.push({
+        id: 'wx-wave-critical',
+        type: EVENT_TYPES.HIGH_WAVE,
+        severity: RISK_LEVELS.DANGER,
+        displaySeverity: RISK_LEVELS_4.CRITICAL,
+        title: 'Critical High Waves',
+        description: `Simulated wave height reached ${waveHeight.toFixed(1)} m (critical threshold: ${thresholds.waveCriticalMeters.toFixed(1)} m).`,
+        timestamp,
+        isSimulated,
+      });
+    } else if (waveHeight >= thresholds.waveWarningMeters) {
+      waveRisk = RISK_LEVELS_4.WARNING;
+      alerts.push({
+        id: 'wx-wave-warning',
+        type: EVENT_TYPES.HIGH_WAVE,
+        severity: RISK_LEVELS.WARNING,
+        displaySeverity: RISK_LEVELS_4.WARNING,
+        title: 'High Wave Warning',
+        description: `Simulated wave height is ${waveHeight.toFixed(1)} m (warning threshold: ${thresholds.waveWarningMeters.toFixed(1)} m).`,
+        timestamp,
+        isSimulated,
+      });
+    } else if (waveHeight >= thresholds.waveCautionMeters) {
+      waveRisk = RISK_LEVELS_4.CAUTION;
+      alerts.push({
+        id: 'wx-wave-caution',
+        type: EVENT_TYPES.WEATHER_WARNING,
+        severity: RISK_LEVELS.WARNING,
+        displaySeverity: RISK_LEVELS_4.CAUTION,
+        title: 'Moderate Wave Caution',
+        description: `Simulated wave height rose to ${waveHeight.toFixed(1)} m (caution threshold: ${thresholds.waveCautionMeters.toFixed(1)} m).`,
+        timestamp,
+        isSimulated,
+      });
+    }
+  }
+
+  if (windSpeed !== null) {
+    if (windSpeed >= thresholds.windCriticalKmh) {
+      windRisk = RISK_LEVELS_4.CRITICAL;
+      alerts.push({
+        id: 'wx-wind-critical',
+        type: EVENT_TYPES.STRONG_WIND,
+        severity: RISK_LEVELS.DANGER,
+        displaySeverity: RISK_LEVELS_4.CRITICAL,
+        title: 'Critical Gale / Storm Winds',
+        description: `Simulated wind speed reached ${windSpeed.toFixed(0)} km/h (critical threshold: ${thresholds.windCriticalKmh} km/h).`,
+        timestamp,
+        isSimulated,
+      });
+    } else if (windSpeed >= thresholds.windWarningKmh) {
+      windRisk = RISK_LEVELS_4.WARNING;
+      alerts.push({
+        id: 'wx-wind-warning',
+        type: EVENT_TYPES.STRONG_WIND,
+        severity: RISK_LEVELS.WARNING,
+        displaySeverity: RISK_LEVELS_4.WARNING,
+        title: 'Strong Wind Warning',
+        description: `Simulated wind speed is ${windSpeed.toFixed(0)} km/h (warning threshold: ${thresholds.windWarningKmh} km/h).`,
+        timestamp,
+        isSimulated,
+      });
+    } else if (windSpeed >= thresholds.windCautionKmh) {
+      windRisk = RISK_LEVELS_4.CAUTION;
+      alerts.push({
+        id: 'wx-wind-caution',
+        type: EVENT_TYPES.WEATHER_WARNING,
+        severity: RISK_LEVELS.WARNING,
+        displaySeverity: RISK_LEVELS_4.CAUTION,
+        title: 'Increasing Wind Caution',
+        description: `Simulated wind speed rose to ${windSpeed.toFixed(0)} km/h (caution threshold: ${thresholds.windCautionKmh} km/h).`,
+        timestamp,
+        isSimulated,
+      });
+    }
+  }
+
+  const riskLevel = maxFourLevelRisk(waveRisk, windRisk);
+
+  let message = 'Calm simulated marine weather within normal thresholds.';
+  if (riskLevel === RISK_LEVELS_4.CRITICAL) {
+    message = 'CRITICAL: Severe simulated storm/sea-state thresholds exceeded.';
+  } else if (riskLevel === RISK_LEVELS_4.WARNING) {
+    message = 'WARNING: High waves or strong winds detected (simulated).';
+  } else if (riskLevel === RISK_LEVELS_4.CAUTION) {
+    message = 'CAUTION: Moderate waves or increasing wind speed (simulated).';
+  }
+
+  return {
+    riskLevel,
+    waveRisk,
+    windRisk,
+    waveHeightMeters: waveHeight,
+    windSpeedKmh: windSpeed,
+    condition: weather.condition || 'Unspecified simulated conditions',
+    seaState: weather.seaState || 'Moderate',
+    message,
+    alerts,
+    isSimulated,
+    thresholds,
+  };
+}
+
+/**
+ * Combines GPS restricted-zone risk, underwater hazard risk, weather risk,
+ * and manual SOS state into one authoritative 4-level overall vessel risk.
+ * Normal weather NEVER masks a critical GPS risk (and vice versa).
+ */
+export function combineOverallRisk({
+  gpsRiskLevel = RISK_LEVELS_4.NORMAL,
+  hazardRiskLevel = RISK_LEVELS_4.NORMAL,
+  weatherRiskLevel = RISK_LEVELS_4.NORMAL,
+  sosActive = false,
+} = {}) {
+  const gpsRisk = normalizeFourLevelRisk(gpsRiskLevel);
+  const hazardRisk = normalizeFourLevelRisk(hazardRiskLevel);
+  const weatherRisk = normalizeFourLevelRisk(weatherRiskLevel);
+  const combinedGpsAndHazard = maxFourLevelRisk(gpsRisk, hazardRisk);
+  const overallRisk = sosActive
+    ? RISK_LEVELS_4.CRITICAL
+    : maxFourLevelRisk(combinedGpsAndHazard, weatherRisk);
+
+  return {
+    overallRisk,
+    gpsRisk: combinedGpsAndHazard,
+    restrictedZoneRisk: gpsRisk,
+    hazardRisk,
+    weatherRisk,
+    sosActive: Boolean(sosActive),
+  };
 }
 
 /**

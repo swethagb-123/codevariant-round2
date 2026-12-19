@@ -3,7 +3,7 @@ import VoyageForm from './VoyageForm'
 import AlertPanel from './AlertPanel'
 import SOSPanel from './SOSPanel'
 import EventHistory from './EventHistory'
-import { formatTimestamp } from '../utils/riskEngine.js'
+import { formatCoordinates, formatTimestamp } from '../utils/riskEngine.js'
 
 const SCENARIO_META = {
   NORMAL: {
@@ -23,17 +23,17 @@ const SCENARIO_META = {
   },
   SOS: {
     label: 'SOS',
-    shortDesc: 'Distress alert',
+    shortDesc: 'Manual distress test',
     tone: 'critical',
   },
 }
 
-const WEATHER_OPTIONS = [
-  { id: 'NORMAL', label: 'Normal' },
-  { id: 'HIGH_WAVE', label: 'High Wave' },
-  { id: 'STRONG_WIND', label: 'Strong Wind' },
-  { id: 'SEVERE_STORM', label: 'Severe Storm' },
-]
+const RISK_TONE = {
+  NORMAL: 'normal',
+  CAUTION: 'caution',
+  WARNING: 'warning',
+  CRITICAL: 'critical',
+}
 
 function CardIcon({ type }) {
   switch (type) {
@@ -94,41 +94,150 @@ function CardIcon({ type }) {
   }
 }
 
-function ScenarioControls({ scenarios, activeScenario, onScenarioChange }) {
+function MonitoringModeBar({
+  monitoringMode,
+  onModeChange,
+  scenarios,
+  demoScenario,
+  onDemoScenarioChange,
+  onOpenSos,
+  activeVoyage,
+}) {
+  const isDemo = monitoringMode === 'DEMO'
+
   return (
-    <section className="panel scenario-bar" aria-label="Demo scenario controls">
-      <div className="scenario-bar__header">
+    <section
+      className={`panel mode-bar ${isDemo ? 'mode-bar--demo' : 'mode-bar--auto'}`}
+      aria-label="Monitoring mode and test controls"
+    >
+      <div className="mode-bar__top">
         <div>
-          <h2 className="panel__title">Demo Scenario Controls</h2>
+          <div className="mode-bar__badges">
+            <span className={`sample-tag ${isDemo ? 'sample-tag--warning' : 'sample-tag--normal'}`}>
+              {isDemo ? 'MANUAL DEMO / TEST MODE' : 'AUTOMATIC MONITORING MODE (DEFAULT)'}
+            </span>
+            <span className="sample-tag">
+              {isDemo
+                ? 'Evaluator Override Active'
+                : activeVoyage
+                  ? 'GPS + Weather Engines Running'
+                  : 'Start a voyage to evolve weather'}
+            </span>
+          </div>
+          <h2 className="panel__title" style={{ marginTop: 6 }}>
+            {isDemo
+              ? 'Demo / Test Scenario Controls'
+              : 'Continuous Automatic Risk Monitoring'}
+          </h2>
           <p className="panel__subtitle">
-            Switch between simulated maritime safety scenarios across the integrated map, alerts, and SOS console.
+            {isDemo
+              ? 'Predefined test scenarios are active for demonstration. Return to Automatic Monitoring anytime.'
+              : 'Restricted zones, underwater hazards, and simulated weather are evaluated automatically from current coordinates without manual scenario selection.'}
           </p>
         </div>
-        <span className="sample-tag">Sample Simulation</span>
-      </div>
 
-      <div className="scenario-bar__buttons" role="group" aria-label="Select demo scenario">
-        {scenarios.map((key) => {
-          const meta = SCENARIO_META[key] || { label: key, shortDesc: '', tone: 'normal' }
-          const isActive = activeScenario === key
-
-          return (
+        <div className="mode-bar__actions">
+          <div className="mode-toggle" role="group" aria-label="Switch monitoring mode">
             <button
-              key={key}
               type="button"
-              className={`scenario-btn scenario-btn--${meta.tone} ${isActive ? 'scenario-btn--active' : ''}`}
-              onClick={() => onScenarioChange(key)}
-              aria-pressed={isActive}
+              className={`mode-toggle__btn ${!isDemo ? 'mode-toggle__btn--active' : ''}`}
+              onClick={() => onModeChange('AUTOMATIC')}
+              aria-pressed={!isDemo}
             >
-              <span className="scenario-btn__indicator" aria-hidden="true" />
-              <span className="scenario-btn__text">
-                <span className="scenario-btn__code">{meta.label}</span>
-                <span className="scenario-btn__desc">{meta.shortDesc}</span>
-              </span>
+              Automatic Mode
             </button>
-          )
-        })}
+            <button
+              type="button"
+              className={`mode-toggle__btn ${isDemo ? 'mode-toggle__btn--active' : ''}`}
+              onClick={() => onModeChange('DEMO')}
+              aria-pressed={isDemo}
+            >
+              Demo / Test Mode
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className="btn btn--outline-danger btn--sm"
+            onClick={onOpenSos}
+          >
+            Manual SOS Console
+          </button>
+        </div>
       </div>
+
+      {isDemo && (
+        <div className="scenario-bar__buttons" role="group" aria-label="Select demo scenario" style={{ marginTop: 14 }}>
+          {scenarios.map((key) => {
+            const meta = SCENARIO_META[key] || { label: key, shortDesc: '', tone: 'normal' }
+            const isActive = demoScenario === key
+
+            return (
+              <button
+                key={key}
+                type="button"
+                className={`scenario-btn scenario-btn--${meta.tone} ${isActive ? 'scenario-btn--active' : ''}`}
+                onClick={() => onDemoScenarioChange(key)}
+                aria-pressed={isActive}
+              >
+                <span className="scenario-btn__indicator" aria-hidden="true" />
+                <span className="scenario-btn__text">
+                  <span className="scenario-btn__code">{meta.label}</span>
+                  <span className="scenario-btn__desc">{meta.shortDesc}</span>
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function RiskStatusStrip({ riskSummary, vessel, hazardWarningKm }) {
+  const nearest = vessel.nearestHazard
+  const hasHazardWarning =
+    nearest && Number.isFinite(nearest.distanceKm) && nearest.distanceKm <= hazardWarningKm
+
+  return (
+    <section className="risk-strip" aria-label="Automatic risk assessment indicators">
+      <article className={`risk-tile risk-tile--${RISK_TONE[riskSummary.gpsRisk] || 'normal'}`}>
+        <div className="risk-tile__label">GPS / Geofence Risk</div>
+        <div className="risk-tile__value">{riskSummary.gpsRisk}</div>
+        <div className="risk-tile__meta">
+          Zone boundary: {vessel.distanceToZoneKm}
+        </div>
+      </article>
+
+      <article className={`risk-tile risk-tile--${RISK_TONE[riskSummary.weatherRisk] || 'normal'}`}>
+        <div className="risk-tile__label">Weather Risk</div>
+        <div className="risk-tile__value">{riskSummary.weatherRisk}</div>
+        <div className="risk-tile__meta">
+          Auto wave &amp; wind thresholds
+        </div>
+      </article>
+
+      <article className={`risk-tile risk-tile--${RISK_TONE[riskSummary.overallRisk] || 'normal'}`}>
+        <div className="risk-tile__label">Overall Vessel Risk</div>
+        <div className="risk-tile__value">{riskSummary.overallRisk}</div>
+        <div className="risk-tile__meta">
+          {riskSummary.sosActive
+            ? 'Manual SOS active (simulated)'
+            : 'Highest of GPS, hazard & weather'}
+        </div>
+      </article>
+
+      <article className={`risk-tile risk-tile--${hasHazardWarning ? 'caution' : 'normal'}`}>
+        <div className="risk-tile__label">Closest Underwater Hazard</div>
+        <div className="risk-tile__value risk-tile__value--sm">
+          {nearest ? nearest.name.split(' (')[0] : 'Clear'}
+        </div>
+        <div className="risk-tile__meta">
+          {nearest && Number.isFinite(nearest.distanceKm)
+            ? `${nearest.distanceKm.toFixed(2)} km (threshold ${hazardWarningKm.toFixed(1)} km · illustrative)`
+            : 'No marked hazard in range'}
+        </div>
+      </article>
     </section>
   )
 }
@@ -149,15 +258,15 @@ function AlternativeRouteBanner({
       <div className="route-rec-panel__body">
         <div>
           <span className={`sample-tag ${recommendation.isCritical ? 'sample-tag--critical' : 'sample-tag--warning'}`}>
-            {recommendation.isCritical ? 'CRITICAL CONFLICT · MOVEMENT PAUSED' : 'ROUTE ADVISORY'}
+            {recommendation.isCritical ? 'CRITICAL CONFLICT · MOVEMENT PAUSED' : 'AUTOMATIC ROUTE ADVISORY'}
           </span>
           <h2 className="route-rec-panel__title">{recommendation.title}</h2>
           <p className="route-rec-panel__text">{recommendation.reason}</p>
           <p className="route-rec-panel__check">
             {recommendation.hasSafeAlternative ? (
               <>
-                <strong>Alternative Route Found:</strong>{' '}
-                {recommendation.safetyNote} (Fisher confirmation required — alternative routes are simulated and not guaranteed safe.)
+                <strong>Alternative Route Available:</strong>{' '}
+                {recommendation.safetyNote} (Requires fisher confirmation — not guaranteed safe.)
               </>
             ) : (
               <>
@@ -191,15 +300,15 @@ function AlternativeRouteBanner({
   )
 }
 
-function VesselInfoGrid({ vessel, activeScenario, isOnline }) {
-  const tone = SCENARIO_META[activeScenario]?.tone || 'normal'
+function VesselInfoGrid({ vessel, overallRisk, isOnline }) {
+  const tone = RISK_TONE[overallRisk] || 'normal'
 
   const cards = [
     {
       id: 'vessel-name',
       label: 'Vessel Name',
       value: vessel.name,
-      meta: vessel.fisherName ? `Operator: ${vessel.fisherName}` : 'Demo fallback vessel (Simulated)',
+      meta: vessel.fisherName ? `Operator: ${vessel.fisherName}` : 'Simulated fallback vessel',
       icon: 'vessel',
       tone: 'default',
     },
@@ -207,7 +316,7 @@ function VesselInfoGrid({ vessel, activeScenario, isOnline }) {
       id: 'latitude',
       label: 'Latitude',
       value: vessel.latitude,
-      meta: isOnline ? 'Simulated WGS84' : 'Cached / Possibly Outdated',
+      meta: isOnline ? 'Simulated GPS (WGS84)' : 'Local Sim · Offline',
       icon: 'lat',
       tone: 'default',
     },
@@ -215,7 +324,7 @@ function VesselInfoGrid({ vessel, activeScenario, isOnline }) {
       id: 'longitude',
       label: 'Longitude',
       value: vessel.longitude,
-      meta: isOnline ? 'Simulated WGS84' : 'Cached / Possibly Outdated',
+      meta: isOnline ? 'Simulated GPS (WGS84)' : 'Local Sim · Offline',
       icon: 'lon',
       tone: 'default',
     },
@@ -260,29 +369,32 @@ function VesselInfoGrid({ vessel, activeScenario, isOnline }) {
 
 function WeatherSummaryCard({
   weather,
-  weatherScenario,
-  onWeatherScenarioChange,
+  weatherEvaluation,
+  monitoringMode,
   isOnline,
   cachedAt,
 }) {
+  const level = weatherEvaluation?.riskLevel || 'NORMAL'
   const riskClass =
-    weather.riskLevel === 'DANGER'
+    level === 'CRITICAL'
       ? 'sample-tag--critical'
-      : weather.riskLevel === 'WARNING'
+      : level === 'WARNING' || level === 'CAUTION'
         ? 'sample-tag--warning'
         : 'sample-tag--normal'
 
   return (
-    <section className="panel weather-card" aria-label="Simulated weather summary">
+    <section className="panel weather-card" aria-label="Dynamic simulated weather summary">
       <div className="panel__header">
         <div>
           <h2 className="panel__title">Weather Summary</h2>
           <p className="panel__subtitle">
-            {isOnline ? 'Simulated marine forecast' : 'Cached forecast (potentially outdated)'}
+            {monitoringMode === 'DEMO'
+              ? 'Manual demo weather scenario (simulated)'
+              : 'Dynamic simulated weather progression'}
           </p>
         </div>
         <span className={`sample-tag ${riskClass}`}>
-          {weather.riskLevel || 'NORMAL'} · SIMULATED
+          {level} · SIMULATED
         </span>
       </div>
 
@@ -291,7 +403,9 @@ function WeatherSummaryCard({
           <CardIcon type="weather" />
         </div>
         <div>
-          <div className="weather-card__condition-label">Weather Condition</div>
+          <div className="weather-card__condition-label">
+            Weather Condition {weather.stageLabel ? `· ${weather.stageLabel}` : ''}
+          </div>
           <div className="weather-card__condition-value">{weather.condition}</div>
         </div>
       </div>
@@ -303,7 +417,7 @@ function WeatherSummaryCard({
             <span>Wind Speed</span>
           </div>
           <div className="weather-metric__value">{weather.windSpeedKmh} km/h</div>
-          <div className="weather-metric__meta">Simulated offshore wind</div>
+          <div className="weather-metric__meta">Risk: {weatherEvaluation?.windRisk || 'NORMAL'}</div>
         </div>
 
         <div className="weather-metric">
@@ -314,29 +428,22 @@ function WeatherSummaryCard({
           <div className="weather-metric__value">
             {Number(weather.waveHeightMeters || 0).toFixed(1)} m
           </div>
-          <div className="weather-metric__meta">Significant wave estimate</div>
-        </div>
-      </div>
-
-      <div className="weather-selector" role="group" aria-label="Simulate weather condition">
-        <span className="weather-selector__label">Simulate Weather:</span>
-        <div className="weather-selector__pills">
-          {WEATHER_OPTIONS.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              className={`filter-pill ${weatherScenario === opt.id ? 'filter-pill--active' : ''}`}
-              onClick={() => onWeatherScenarioChange(opt.id)}
-            >
-              {opt.label}
-            </button>
-          ))}
+          <div className="weather-metric__meta">Risk: {weatherEvaluation?.waveRisk || 'NORMAL'}</div>
         </div>
       </div>
 
       <div className="weather-card__footer">
-        <span>Updated: <strong>{formatTimestamp(cachedAt || weather.timestamp)}</strong></span>
-        <span>{isOnline ? 'SIMULATED' : 'CACHED'}</span>
+        <span>Sea State: <strong>{weather.seaState || 'Moderate'}</strong></span>
+        <span>
+          {monitoringMode === 'AUTOMATIC' && weather.totalStages
+            ? `Stage ${(weather.stageIndex ?? 0) + 1}/${weather.totalStages}`
+            : 'Demo Override'}
+        </span>
+      </div>
+
+      <div className="weather-card__footer" style={{ marginTop: 6, paddingTop: 6 }}>
+        <span>Updated: <strong>{formatTimestamp(weather.timestamp || cachedAt)}</strong></span>
+        <span>{isOnline ? 'AUTO SIM' : 'LOCAL SIM (OFFLINE)'}</span>
       </div>
     </section>
   )
@@ -344,11 +451,15 @@ function WeatherSummaryCard({
 
 export default function Dashboard({
   activeView = 'dashboard',
+  monitoringMode = 'AUTOMATIC',
+  onModeChange,
   vessel,
   vesselPositionObj,
   weather,
-  weatherScenario,
-  onWeatherScenarioChange,
+  weatherEvaluation,
+  cachedSnapshot,
+  riskSummary,
+  hazardWarningKm = 1.0,
   restrictedZones,
   polygonRisk,
   hazardWarnings = [],
@@ -356,7 +467,8 @@ export default function Dashboard({
   completedVoyages = [],
   scenarios = ['NORMAL', 'RESTRICTED_ZONE', 'HIGH_WAVE', 'SOS'],
   activeScenario = 'NORMAL',
-  onScenarioChange,
+  demoScenario = 'NORMAL',
+  onDemoScenarioChange,
   onSelectView,
   onEvent,
   onClearEvents,
@@ -382,14 +494,20 @@ export default function Dashboard({
           <line x1="12" y1="16" x2="12.01" y2="16" />
         </svg>
         <span>
-          <strong>SIMULATED DEMO ENVIRONMENT:</strong> All vessel coordinates, routes, weather conditions, underwater hazards, and alerts are illustrative sample data. Not live GPS or official maritime navigation guidance.
+          <strong>SIMULATED MONITORING DATA:</strong> GPS coordinates, underwater hazard markers, and evolving weather values are deterministic simulated data — not real GPS, live weather feeds, or official maritime guidance.
         </span>
       </div>
 
       {!isOnline && (
         <div className="offline-banner" role="status">
-          <strong>OFFLINE MODE:</strong> Browser connectivity lost. Displaying cached vessel position, weather, and event history
-          {lastSyncAt ? ` (last cached ${formatTimestamp(lastSyncAt)})` : ''}. Cached data may be outdated.
+          <strong>OFFLINE:</strong> Browser network disconnected. Local simulated monitoring continues below; last-known cached snapshot:
+          {' '}
+          {cachedSnapshot?.position
+            ? `${formatCoordinates(cachedSnapshot.position.position)} (cached ${formatTimestamp(cachedSnapshot.position.timestamp)})`
+            : 'none cached yet'}
+          {cachedSnapshot?.weather?.weather
+            ? ` · Weather: ${cachedSnapshot.weather.weather.condition} (cached ${formatTimestamp(cachedSnapshot.weather.timestamp)})`
+            : ''}.
         </div>
       )}
 
@@ -401,10 +519,20 @@ export default function Dashboard({
         onDismissSummary={onDismissSummary}
       />
 
-      <ScenarioControls
+      <MonitoringModeBar
+        monitoringMode={monitoringMode}
+        onModeChange={onModeChange}
         scenarios={scenarios}
-        activeScenario={activeScenario}
-        onScenarioChange={onScenarioChange}
+        demoScenario={demoScenario}
+        onDemoScenarioChange={onDemoScenarioChange}
+        onOpenSos={() => onSelectView('sos')}
+        activeVoyage={activeVoyage}
+      />
+
+      <RiskStatusStrip
+        riskSummary={riskSummary}
+        vessel={vessel}
+        hazardWarningKm={hazardWarningKm}
       />
 
       <AlternativeRouteBanner
@@ -417,7 +545,7 @@ export default function Dashboard({
         <>
           <VesselInfoGrid
             vessel={vessel}
-            activeScenario={activeScenario}
+            overallRisk={riskSummary.overallRisk}
             isOnline={isOnline}
           />
 
@@ -427,8 +555,8 @@ export default function Dashboard({
             <div className="side-stack">
               <WeatherSummaryCard
                 weather={weather}
-                weatherScenario={weatherScenario}
-                onWeatherScenarioChange={onWeatherScenarioChange}
+                weatherEvaluation={weatherEvaluation}
+                monitoringMode={monitoringMode}
                 isOnline={isOnline}
                 cachedAt={lastSyncAt}
               />
@@ -442,6 +570,7 @@ export default function Dashboard({
                 hazardWarnings={hazardWarnings}
                 activeVoyage={activeVoyage}
                 isOnlineOverride={isOnline}
+                riskSummary={riskSummary}
               />
             </div>
           </div>
@@ -458,7 +587,7 @@ export default function Dashboard({
         <>
           <VesselInfoGrid
             vessel={vessel}
-            activeScenario={activeScenario}
+            overallRisk={riskSummary.overallRisk}
             isOnline={isOnline}
           />
           <div className="map-slot-wrap map-slot-wrap--expanded">{mapSlot}</div>
@@ -469,14 +598,14 @@ export default function Dashboard({
         <>
           <VesselInfoGrid
             vessel={vessel}
-            activeScenario={activeScenario}
+            overallRisk={riskSummary.overallRisk}
             isOnline={isOnline}
           />
           <div className="alerts-layout-grid">
             <WeatherSummaryCard
               weather={weather}
-              weatherScenario={weatherScenario}
-              onWeatherScenarioChange={onWeatherScenarioChange}
+              weatherEvaluation={weatherEvaluation}
+              monitoringMode={monitoringMode}
               isOnline={isOnline}
               cachedAt={lastSyncAt}
             />
@@ -490,6 +619,7 @@ export default function Dashboard({
               hazardWarnings={hazardWarnings}
               activeVoyage={activeVoyage}
               isOnlineOverride={isOnline}
+              riskSummary={riskSummary}
             />
           </div>
           {hazardWarnings.length > 0 && (
@@ -534,8 +664,8 @@ export default function Dashboard({
             />
             <WeatherSummaryCard
               weather={weather}
-              weatherScenario={weatherScenario}
-              onWeatherScenarioChange={onWeatherScenarioChange}
+              weatherEvaluation={weatherEvaluation}
+              monitoringMode={monitoringMode}
               isOnline={isOnline}
               cachedAt={lastSyncAt}
             />

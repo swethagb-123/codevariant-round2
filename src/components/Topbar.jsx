@@ -1,10 +1,11 @@
 import React from 'react'
 
-const SCENARIO_TONE = {
+const RISK_TONE = {
   NORMAL: 'normal',
-  RESTRICTED_ZONE: 'warning',
-  HIGH_WAVE: 'caution',
-  SOS: 'critical',
+  CAUTION: 'caution',
+  WARNING: 'warning',
+  CRITICAL: 'critical',
+  DANGER: 'critical',
 }
 
 export default function Topbar({
@@ -12,12 +13,14 @@ export default function Topbar({
   activeViewLabel = 'Dashboard',
   vesselName,
   vesselStatus,
-  activeScenario = 'NORMAL',
+  overallRisk = 'NORMAL',
+  monitoringMode = 'AUTOMATIC',
   isOnline = true,
   lastUpdatedLabel,
   onMenuToggle,
 }) {
-  const tone = SCENARIO_TONE[activeScenario] || 'normal'
+  const tone = RISK_TONE[overallRisk] || 'normal'
+  const isDemo = monitoringMode === 'DEMO'
 
   return (
     <header className="topbar">
@@ -51,6 +54,13 @@ export default function Topbar({
 
       <div className="topbar__right">
         <span
+          className={`mode-pill ${isDemo ? 'mode-pill--demo' : 'mode-pill--auto'}`}
+          title={isDemo ? 'Manual scenario testing active' : 'Continuous automatic GPS and weather risk monitoring active'}
+        >
+          {isDemo ? 'DEMO / TEST MODE' : 'AUTO MONITORING'}
+        </span>
+
+        <span
           className={`conn-pill ${isOnline ? 'conn-pill--online' : 'conn-pill--offline'}`}
           title="Browser network status only — does not confirm satellite or maritime radio connectivity"
         >
@@ -58,13 +68,13 @@ export default function Topbar({
           {isOnline ? 'ONLINE' : 'OFFLINE'}
         </span>
 
-        <span className="topbar__sim-pill" title="Displayed metrics are simulated sample data">
+        <span className="topbar__sim-pill" title="All GPS and weather values are simulated sample data">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="9" />
             <line x1="12" y1="8" x2="12" y2="12" />
             <line x1="12" y1="16" x2="12.01" y2="16" />
           </svg>
-          Simulated Data
+          Simulated
         </span>
 
         <div
@@ -74,13 +84,13 @@ export default function Topbar({
         >
           <span className="status-pill__dot" aria-hidden="true" />
           <span className="status-pill__label">
-            <span className="status-pill__prefix">Status:</span> {vesselStatus}
+            <span className="status-pill__prefix">Overall Risk:</span> {vesselStatus}
           </span>
         </div>
 
         {lastUpdatedLabel && (
           <div className="topbar__timestamp">
-            <span className="topbar__timestamp-label">{isOnline ? 'Last Update' : 'Cached Time'}</span>
+            <span className="topbar__timestamp-label">{isOnline ? 'Updated' : 'Cached'}</span>
             <span className="topbar__timestamp-value">{lastUpdatedLabel}</span>
           </div>
         )}

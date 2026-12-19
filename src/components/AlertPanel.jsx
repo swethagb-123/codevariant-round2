@@ -74,6 +74,7 @@ export default function AlertPanel({
   hazardWarnings = [],
   activeVoyage = null,
   isOnlineOverride = null,
+  riskSummary = null,
 }) {
   const [browserOnline, setBrowserOnline] = useState(getInitialOnlineStatus);
   const isOnline = typeof isOnlineOverride === 'boolean' ? isOnlineOverride : browserOnline;
@@ -368,7 +369,12 @@ export default function AlertPanel({
   }, [assessment.alerts, activeVoyage?.vesselName, evaluationPosition, scenario]);
 
   const overallStyle =
-    SEVERITY_STYLES[assessment.riskLevel] || SEVERITY_STYLES[RISK_LEVELS.NORMAL];
+    riskSummary?.overallRisk === 'CRITICAL'
+      ? SEVERITY_STYLES[RISK_LEVELS.DANGER]
+      : riskSummary?.overallRisk === 'WARNING' || riskSummary?.overallRisk === 'CAUTION'
+        ? SEVERITY_STYLES[RISK_LEVELS.WARNING]
+        : SEVERITY_STYLES[assessment.riskLevel] || SEVERITY_STYLES[RISK_LEVELS.NORMAL];
+  const overallBadgeText = riskSummary?.overallRisk || overallStyle.label;
 
   const zoneStatus = assessment.zoneAssessment;
   const weatherStatus = assessment.weatherAssessment;
@@ -457,7 +463,7 @@ export default function AlertPanel({
               letterSpacing: '0.03em',
             }}
           >
-            RISK: {overallStyle.label}
+            RISK: {overallBadgeText}
           </span>
         </div>
       </div>
